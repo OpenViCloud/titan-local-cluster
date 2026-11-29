@@ -2,7 +2,9 @@
 # function's own container only (user-container of a Knative pod, function of a cron run; never queue-proxy), each line
 # tagged with the tenant, the function and the version from the pod's labels (titan-ops features/ovc-function/design.md#k8s-templates),
 # sent to VictoriaLogs as one stream per function. On the node's own network: the store listens on the host's loopback.
-# Files are looked for every second (glob_minimum_cooldown_ms), not every minute: a cron run's pod lives seconds.
+# Files are looked for every second (glob_minimum_cooldown_ms), not every minute: a cron run's pod lives seconds. The
+# store's user and password come from the Secret's files through Vector's directory secret backend: Vector 0.61 sent
+# "${VICTORIALOGS_USERNAME}" itself, not the variable, from this ConfigMap (measured 2026-11-29).
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: vector, namespace: titan-function-logs}
@@ -29,6 +31,10 @@ metadata: {name: vector, namespace: titan-function-logs}
 data:
   vector.yaml: |
     data_dir: /vector-data
+    secret:
+      store:
+        type: directory
+        path: /etc/vector-store
     sources:
       pods:
         type: kubernetes_logs
@@ -63,8 +69,8 @@ data:
         compression: gzip
         auth:
           strategy: basic
-          user: "${VICTORIALOGS_USERNAME}"
-          password: "${VICTORIALOGS_PASSWORD}"
+          user: "SECRET[store.VICTORIALOGS_USERNAME]"
+          password: "SECRET[store.VICTORIALOGS_PASSWORD]"
         batch: {timeout_secs: 1}
         healthcheck: {enabled: false}
 ---
@@ -86,8 +92,6 @@ spec:
           env:
             - name: VECTOR_SELF_NODE_NAME
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
-          envFrom:
-            - secretRef: {name: victorialogs-auth}
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {memory: 256Mi}
@@ -97,11 +101,14 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: config, mountPath: /etc/vector, readOnly: true}
+            - {name: store, mountPath: /etc/vector-store, readOnly: true}
             - {name: pods, mountPath: /var/log/pods, readOnly: true}
             - {name: data, mountPath: /vector-data}
       volumes:
         - name: config
           configMap: {name: vector}
+        - name: store
+          secret: {secretName: victorialogs-auth}
         - name: pods
           hostPath: {path: /var/log/pods, type: Directory}
         - name: data
