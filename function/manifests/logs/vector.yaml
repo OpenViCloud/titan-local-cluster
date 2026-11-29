@@ -3,8 +3,9 @@
 # tagged with the tenant, the function and the version from the pod's labels (titan-ops features/ovc-function/design.md#k8s-templates),
 # sent to VictoriaLogs as one stream per function. On the node's own network: the store listens on the host's loopback.
 # Files are looked for every second (glob_minimum_cooldown_ms), not every minute: a cron run's pod lives seconds. The
-# store's user and password come from the Secret's files through Vector's directory secret backend: Vector 0.61 sent
-# "${VICTORIALOGS_USERNAME}" itself, not the variable, from this ConfigMap (measured 2026-11-29).
+# store's user and password come from the Secret's files through Vector's directory secret backend: from this ConfigMap,
+# Vector 0.61 sent the literal "${VICTORIALOGS_USERNAME}", not the variable's value (measured 2026-11-29; cause not
+# found).
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: vector, namespace: titan-function-logs}

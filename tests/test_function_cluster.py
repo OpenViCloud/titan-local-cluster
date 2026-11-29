@@ -186,14 +186,14 @@ class RenderTest(unittest.TestCase):
             self.assertIn(needed, remap)
         sink = vector["sinks"]["victorialogs"]
         self.assertEqual(sink["uri"], "http://127.0.0.1:9428/insert/jsonline?_stream_fields=titan_tenant_id,titan_function_id&_msg_field=_msg&_time_field=_time")
-        # Read from the Secret's files: Vector 0.61 did not put a variable into this config (it sent "${...}" itself).
+        # Read from the Secret's files: from this config Vector 0.61 sent the literal "${...}" (cause not found).
         self.assertEqual(sink["auth"], {"strategy": "basic", "user": "SECRET[store.VICTORIALOGS_USERNAME]",
                                         "password": "SECRET[store.VICTORIALOGS_PASSWORD]"})
         self.assertEqual(vector["secret"], {"store": {"type": "directory", "path": "/etc/vector-store"}})
         daemonset = [o for o in self.logs if o["kind"] == "DaemonSet"][0]["spec"]["template"]["spec"]
         self.assertIn({"name": "store", "secret": {"secretName": "victorialogs-auth"}}, daemonset["volumes"])
         self.assertIn({"name": "store", "mountPath": "/etc/vector-store", "readOnly": True}, daemonset["containers"][0]["volumeMounts"])
-        self.assertNotIn("${", config, "Vector does not interpolate a variable here")
+        self.assertNotIn("${", config, "a ${...} here reached the store literally (2026-11-29)")
         roles = {o["metadata"]["name"]: o for o in self.logs if o["kind"] == "ClusterRole"}
         rules = {(g, r): set(rule["verbs"]) for rule in roles["titan-function-vector"]["rules"]
                  for g in rule["apiGroups"] for r in rule["resources"]}
