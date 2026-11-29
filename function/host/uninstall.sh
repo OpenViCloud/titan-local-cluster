@@ -1,8 +1,8 @@
 #!/bin/bash
 # function/host/uninstall.sh: everything install.sh put on the host, and nothing else. It is destructive: it starts k3s if it is
 # stopped, force-deletes every pod (`--grace-period=0 --force`), runs k3s-uninstall.sh, removes /opt/kata, /etc/rancher/k3s,
-# /var/lib/rancher/k3s, the k3s.service drop-in, /usr/local/lib/fn-cluster and /var/lib/fn-cluster (the thin pool and the
-# registry's images with it), and sets the two forwarding sysctls back to the values kept in /var/lib/fn-cluster/host-state.
+# /var/lib/rancher/k3s, the k3s.service drop-in, /usr/local/lib/fn-cluster and /var/lib/fn-cluster (the thin pool, the
+# registry's images and the logs with it), and sets the two forwarding sysctls back to the values kept in /var/lib/fn-cluster/host-state.
 # It leaves /tmp/fn-cluster-*.log.
 #
 #   sudo bash function/host/uninstall.sh [log file]

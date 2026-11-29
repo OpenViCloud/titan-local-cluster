@@ -1,7 +1,7 @@
 # function/ — the function cluster on the Ubuntu dev machine
 
 A second, separate Kubernetes cluster on the dev machine, for the OVC Function service: Kata Containers with Firecracker
-(`kata-fc`), Knative Serving and net-kourier, a code registry, and the function worker
+(`kata-fc`), Knative Serving and net-kourier, a code registry, a log store with Vector, and the function worker
 ([OpenViCloud/titan-function-worker](https://github.com/OpenViCloud/titan-function-worker)). The dev control plane knows it
 as function cluster `local-function` (`FunctionClusters__0__Id` in `gitops/control-plane/kustomization.yaml`). It is not part of the dev cluster `local`
 (`titan-k3s`, `titan-incus`); ArgoCD does not read this directory (it is outside `gitops/` and `base/`), and macOS has no
@@ -13,18 +13,19 @@ It runs **on the host**, not in a Lima VM: a VM would nest KVM, and the cold sta
 |---|---|
 | k3s API / kubelet | `:6444` / `:10350` on **every interface** of the host, not only loopback (k3s's default, and this host has no firewall on: `ufw` `ENABLED=no`); nearly every path needs credentials (`/cacerts` of the API answers without). Lima holds `6443`, `10250` on `127.0.0.1`; flannel `host-gw` (Lima holds UDP `8472`). k3s also listens on loopback ports of its own (`6445`, `10010`, `10248`…), none of them Lima's |
 | Registry | `127.0.0.1:5100` (loopback; `titan-k3s`'s pods reach it at `host.lima.internal:5100`, where the dev control plane pushes function images), images as `localhost:5100/<repo>@sha256:…` |
+| Log store | VictoriaLogs v1.54.0 on `127.0.0.1:9428` (loopback; `titan-k3s`'s pods reach it at `host.lima.internal:9428`, where the dev control plane reads a function's log), seven days, Basic Auth on every endpoint: user `titan`, the password `FUNCTION_LOGS_PASSWORD` of `secrets.env` (made by `lima/scripts/bootstrap-secrets.sh`), which `up.sh` writes into Secret `victorialogs-auth` and the worker's Secret through stdin. Vector 0.61.0 on every node ships what the function's own container of a tenant's pod prints (namespaces `t-*`; `user-container`, `function`) with the tenant, function and version from the pod's labels; the function worker writes the line of a cron run stopped at its timeout. Data in `/var/lib/fn-cluster/victorialogs` and `/var/lib/fn-cluster/vector` |
 | Function URL | `http://fn<26>.fn.localhost` through Kourier's `ClusterIP`, from the host only. The name carries no namespace (`domain-template`), so a Knative Service name is one host for the whole cluster: Titan's are `fn<26>`; the samples of `verify.sh` and `runtimes-verify.sh` (`hello`, `fn-<language>`) cannot meet them |
 | Kubeconfig | `/etc/rancher/k3s/k3s.yaml`, a cluster-admin credential readable by every user of the host (mode 0644); the k3s installer also links `/usr/local/bin/kubectl` to `k3s`, so a bare `kubectl` with no `KUBECONFIG` talks to this cluster. Never apply with the dev cluster's kubeconfig (`~/.lima/titan-k3s/copied-from-guest/kubeconfig.yaml`) or a default `kubectl` context |
-| Data | `/var/lib/fn-cluster` (thin pool 30 GiB + 2 GiB metadata on two sparse files, registry data) |
+| Data | `/var/lib/fn-cluster` (thin pool 30 GiB + 2 GiB metadata on two sparse files, registry data, the log store's and Vector's data) |
 | Function worker | Namespace `titan-function-system`, one pod on the host's network: it reaches the dev control plane at `http://api.localhost:8080` (Lima forwards `titan-k3s`'s ingress to the host's `127.0.0.1:8080` only, [docs/network.md](../docs/network.md); `hostAliases` pins the name), `/healthz` on `:10390` of every interface. Its token is the control plane's internal token, `INTERNAL_TOKEN` of `secrets.env`; `up.sh` writes it into Secret `function-worker-secrets` through stdin; the worker reads it at start, so a rotated token needs `kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml -n titan-function-system rollout restart deploy/function-worker`. Image pinned by digest in `manifests/worker/deployment.yaml` (no `pull-images.py`: change the digest by a PR) |
-| RAM | about 2 GiB with Knative idle. Lima's two VMs hold 9 of the host's 15 GiB, so `host-memory.sh` must say `OK` (`install.sh` and `up.sh` run it) |
+| RAM | about 2 GiB with Knative idle, plus the log store and Vector (RSS 8.6 MiB and 48.5 MiB idle, before any function printed, 2026-11-29). Lima's two VMs hold 9 of the host's 15 GiB, so `host-memory.sh` must say `OK` (`install.sh` and `up.sh` run it) |
 
 ## Run it
 
 ```bash
 sudo bash function/host/install.sh      # once: thin pool, k3s (--secrets-encryption), kata-deploy (shim fc, devmapper)
-bash function/up.sh                     # Knative 1.24.0, net-kourier, RuntimeClass kata-fc, registry, function worker; the local cluster first (secrets.env)
-bash function/verify.sh                 # a sample function through the registry and Knative; PASS/FAIL per line
+bash function/up.sh                     # Knative 1.24.0, net-kourier, RuntimeClass kata-fc, registry, log store and Vector, function worker; the local cluster first (secrets.env)
+bash function/verify.sh                 # a sample function through the registry and Knative, and the log store's Basic Auth (secrets.env); PASS/FAIL per line
 bash function/runtimes-verify.sh <sha>  # the runtime images of OpenViCloud/titan-function-runtimes (python3.15, nodejs26, go) at the full 40-hex commit <sha>, run as Knative Services and CronJobs
 ```
 
@@ -39,7 +40,8 @@ sudo bash function/host/uninstall.sh
 ## What is where
 
 - `host/install.sh`, `host/uninstall.sh`: the parts that need root.
-- `manifests/worker`: the function worker (namespace; RBAC: list nodes, get/create/patch pods and delete them as a collection in `titan-function-system`, and cluster-wide the objects of a tenant's namespace, a version's Secret, a function's Knative Service (delete too) and its revisions (read), a function's CronJob (create, patch, delete); Deployment with the cluster's ranges for a tenant's `NetworkPolicy`).
+- `manifests/worker`: the function worker (namespace; RBAC: list nodes, get/create/patch pods and delete them as a collection in `titan-function-system`, and cluster-wide the objects of a tenant's namespace, a version's Secret, a function's Knative Service (delete too) and its revisions (read), a function's CronJob (get, create, patch, delete), the CronJobs' Jobs (list, patch); Deployment with the cluster's ranges for a tenant's `NetworkPolicy` and the log store's address).
+- `manifests/logs`: VictoriaLogs and Vector (namespace `titan-function-logs`; Vector's RBAC: get, list, watch pods, namespaces and nodes, nothing written).
 - `manifests/crds`, `manifests/cluster`: kustomize. Knative and net-kourier are not copied here: the kustomizations download
   their release assets (tag-pinned) and `manifests/pins.txt` holds each file's SHA-256. `tests/test_function_cluster.py` (CI)
   checks it; `up.sh` does not, so a tag moved after the fact changes what `up.sh` applies and only CI turns red. net-kourier names `envoy:v1.37-latest`; the kustomization replaces it with a digest.

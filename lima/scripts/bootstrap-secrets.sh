@@ -3,7 +3,7 @@
 # Needs no vault and no token: the repositories and the images are public.
 # - ~/.config/titan-local-cluster/secrets.env (mode 600) keeps every value generated once: the DB password, the internal
 #   token, the Keycloak admin and the two beta-user passwords, the assistant's DB password, the control plane's
-#   Idempotency hash key and the master key of its function secrets. The first run writes them; later runs read
+#   Idempotency hash key, the master key of its function secrets and the function log store's password. The first run writes them; later runs read
 #   them and only add a key a newer script needs. The file outlives the VM, so a cluster rebuilt with `limactl delete`
 #   gets the same values, which the database restored from a backup already holds. It also keeps the key pair of dev's S3
 #   (SeaweedFS, gitops/seaweedfs), generated the same way.
@@ -26,6 +26,8 @@
 # - control-plane-idempotency, the control plane's Idempotency hash key from secrets.env, re-applied every run.
 # - control-plane-function-secrets, the master key of the customers' function secrets (FUNCTION_SECRETS_KEY_K1 in
 #   secrets.env), re-applied every run.
+# - control-plane-function-logs, the Basic Auth of the function cluster's log store (FUNCTION_LOGS_PASSWORD in
+#   secrets.env, user titan), re-applied every run; function/up.sh puts the same pair on the function cluster.
 # Values go through pipes and the file only: no command-line argument, nothing printed.
 # Needs: titan-k3s running.
 set -euo pipefail
@@ -103,6 +105,7 @@ ensure_value BACKUP_S3_SECRET_ACCESS_KEY openssl rand -hex 20
 ensure_value CHAT_DB_PASSWORD openssl rand -hex 24
 ensure_value IDEMPOTENCY_HASH_KEY openssl rand -hex 32
 ensure_value FUNCTION_SECRETS_KEY_K1 openssl rand -base64 32
+ensure_value FUNCTION_LOGS_PASSWORD openssl rand -hex 24
 echo "secrets.env at $SECRETS_FILE"
 
 # ── S3 CA and certificate ─────────────────────────────────────────────────────
@@ -232,6 +235,12 @@ printf 'Idempotency__HashKey=%s\n' "$(from_file IDEMPOTENCY_HASH_KEY)" | apply_s
 # function secret encrypted under the old one is lost: its customer sets it again.
 printf 'FunctionSecrets__ActiveKeyId=k1\nFunctionSecrets__Keys__k1=%s\n' "$(from_file FUNCTION_SECRETS_KEY_K1)" |
   apply_secret titan-dev control-plane-function-secrets
+
+# The control plane reads the function cluster's log store (titan-ops features/ovc-function/design.md#function-logs) as
+# user titan with this password; function/up.sh gives the store, Vector and the function worker the same pair. A new
+# password reaches the function cluster at the next function/up.sh.
+printf 'FunctionLogs__Username=titan\nFunctionLogs__Password=%s\n' "$(from_file FUNCTION_LOGS_PASSWORD)" |
+  apply_secret titan-dev control-plane-function-logs
 
 # ── Generated once, applied when the cluster has none ─────────────────────────
 if ! secret_absent titan-dev control-plane-secrets; then

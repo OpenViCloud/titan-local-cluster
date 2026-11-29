@@ -1,0 +1,39 @@
+# VictoriaLogs v1.54.0, single node. On the node's own network, listening on the host's 127.0.0.1:9428 only, like the
+# registry: Vector and the function worker (host network too) write to it there, and the dev control plane in titan-k3s
+# reads it at host.lima.internal:9428 through Lima's user network (docs/network.md). Every endpoint asks Basic Auth
+# (-httpAuth.*, read from the Secret through -envflag.enable): one user writes and reads, since a single node does not
+# split /insert from /select. Days older than seven are dropped (-retentionPeriod, per day partition). One replica,
+# Recreate: two would write the same directory.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: victorialogs, namespace: titan-function-logs}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: victorialogs}}
+  template:
+    metadata: {labels: {app: victorialogs}}
+    spec:
+      hostNetwork: true
+      containers:
+        - name: victorialogs
+          image: docker.io/victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+          args:
+            - -httpListenAddr=127.0.0.1:9428
+            - -storageDataPath=/victoria-logs-data
+            - -retentionPeriod=7d
+            - -envflag.enable
+          env:
+            - {name: httpAuth_username, valueFrom: {secretKeyRef: {name: victorialogs-auth, key: VICTORIALOGS_USERNAME}}}
+            - {name: httpAuth_password, valueFrom: {secretKeyRef: {name: victorialogs-auth, key: VICTORIALOGS_PASSWORD}}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: data, mountPath: /victoria-logs-data}]
+      volumes:
+        - name: data
+          hostPath: {path: /var/lib/fn-cluster/victorialogs, type: DirectoryOrCreate}

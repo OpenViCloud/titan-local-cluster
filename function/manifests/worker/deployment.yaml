@@ -1,7 +1,7 @@
 # One worker: it runs the reconciler of this cluster, and two would report each runtime twice (Recreate, so a rollout
 # never runs two). On the node's own network: the dev control plane is reachable only at the host's 127.0.0.1:8080,
 # where Lima forwards titan-k3s's ingress, as api.localhost (docs/network.md); hostAliases pins that name in the pod's
-# /etc/hosts. /healthz listens on every interface of the host: the kubelet probes the node's address.
+# /etc/hosts. The log store too is only at the host's 127.0.0.1:9428. /healthz listens on every interface of the host: the kubelet probes the node's address.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: function-worker, namespace: titan-function-system}
@@ -19,8 +19,8 @@ spec:
         - {ip: 127.0.0.1, hostnames: [api.localhost]}
       containers:
         - name: function-worker
-          # OpenViCloud/titan-function-worker@dfa18230 (main), the digest its CI printed.
-          image: ghcr.io/openvicloud/titan-function-worker@sha256:8641f34d4d5f2249db2b6550198cd93a8ddad0b0cb4cb5f46a6415ad5af8dbb8
+          # OpenViCloud/titan-function-worker@37a3886d (main), the digest its CI pushed.
+          image: ghcr.io/openvicloud/titan-function-worker@sha256:084168eecca2ebe7c1ba14597d0b64dcb6979dade8efe4c969c64d3b73674e29
           env:
             - {name: CP_BASE_URL, value: "http://api.localhost:8080"}
             - {name: FUNCTION_CLUSTER_ID, value: local-function}
@@ -32,6 +32,8 @@ spec:
             - {name: POD_CIDRS, value: "10.42.0.0/16,fd42:42::/56"}
             - {name: SERVICE_CIDRS, value: "10.43.0.0/16,fd43:43::/112"}
             - {name: NODE_CIDRS, value: "192.168.0.0/24,2001:ee0:4f02:4960::/64"}
+            # The log store on the host's loopback (../logs/victorialogs.yaml); its user and password come with the token.
+            - {name: VICTORIALOGS_URL, value: "http://127.0.0.1:9428"}
           envFrom:
             - secretRef: {name: function-worker-secrets}
           livenessProbe:

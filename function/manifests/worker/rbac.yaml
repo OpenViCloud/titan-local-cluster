@@ -1,7 +1,8 @@
 # Only what the worker's commands use: read the nodes and the images their kubelets report, and run the pull pods in its
 # own namespace (function-runtime.sync, function.deploy); write a tenant's namespace and what isolates it (template 1), a
-# version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and read the Service's
-# revisions (function.deploy, function.delete, the reconciler). Tenant namespaces are made on the fly, so those rules are cluster-wide
+# version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and read the Service, its
+# revisions and the CronJob (function.deploy, function.delete, function.suspend, function.resume, the reconciler); read
+# and mark the CronJobs' runs (the line of a run stopped at its timeout). Tenant namespaces are made on the fly, so those rules are cluster-wide
 # (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
 apiVersion: v1
 kind: ServiceAccount
@@ -15,7 +16,8 @@ rules:
     resources: [nodes]
     verbs: [list]
   # Server-side apply is one PATCH: create when the object is missing, patch when it is there; the worker never reads
-  # these back, so no get (none on Secrets above all).
+  # these back, so no get (none on Secrets above all). The Service and the CronJob below are read back: a suspension
+  # applies onto them only when they are there, and the reconciler compares them.
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [create, patch]
@@ -36,10 +38,15 @@ rules:
     resources: [revisions]
     verbs: [get]
   # A version with a schedule applies the function's CronJob, one without deletes it, and so does function.delete; the
-  # garbage collector removes its Jobs and their pods, so no rule on Jobs.
+  # garbage collector removes its Jobs and their pods. get: a suspension and the reconciler read it.
   - apiGroups: [batch]
     resources: [cronjobs]
-    verbs: [create, patch, delete]
+    verbs: [get, create, patch, delete]
+  # The runs of every tenant's CronJobs, listed by the worker's label in every namespace; patch: the annotation that
+  # marks a run's stop logged.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
