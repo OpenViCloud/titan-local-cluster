@@ -118,6 +118,15 @@ class DevRender(unittest.TestCase):
                              {"name": "control-plane-function-secrets", "key": name, "optional": True})
             self.assertNotIn("value", env[name])
 
+    def test_the_control_plane_reads_the_function_logs_on_the_hosts_loopback_with_an_optional_secrets_basic_auth(self):
+        # (titan-ops features/ovc-function/design.md#function-logs): optional, so the pod starts without the Secret.
+        env = {e["name"]: e for c in containers(render("control-plane"), "control-plane") for e in c["env"]}
+        self.assertEqual(env["FunctionLogs__Url"]["value"], "http://host.lima.internal:9428")
+        for name in ("FunctionLogs__Username", "FunctionLogs__Password"):
+            self.assertEqual(env[name]["valueFrom"]["secretKeyRef"],
+                             {"name": "control-plane-function-logs", "key": name, "optional": True})
+            self.assertNotIn("value", env[name])
+
     def test_the_control_plane_pushes_to_the_registry_the_kubelets_pull_from_and_names_function_urls(self):
         env = {e["name"]: e.get("value") for c in containers(render("control-plane"), "control-plane") for e in c["env"]}
         self.assertEqual(env["FunctionRegistry__PushUrl"], "http://host.lima.internal:5100")

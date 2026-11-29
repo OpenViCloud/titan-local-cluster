@@ -117,6 +117,7 @@ Measurements K-1 and B-1 below are from the Mac. On Ubuntu (2026-10-27) only the
 | titan-k3s (pod VictoriaMetrics, namespace `monitoring`) → titan-incus | Same address and port 8443 as the row above | Incus `/1.0/metrics` every 60 s, read-only: client certificate of type `metrics` |
 | titan-incus → SeaweedFS in titan-k3s (Ubuntu) | TCP 30833 through `192.168.5.2` (forwarded to the host's `127.0.0.1:30833`) | Incus uploads backups to dev's S3 (macOS: directly over `user-v2`) |
 | titan-k3s (pod control-plane) → the function cluster's registry on the host (Ubuntu) | TCP 5100 through `192.168.5.2` (`host.lima.internal`, the host's `127.0.0.1:5100`) | Push function images and copy runtime images, HTTP, no authentication ([topology §function-cluster](topology.md#function-cluster)) |
+| titan-k3s (pod control-plane) → the function cluster's log store on the host (Ubuntu) | TCP 9428 through `192.168.5.2` (`host.lima.internal`, the host's `127.0.0.1:9428`) | Read a function's log, HTTP, Basic Auth ([topology §function-cluster](topology.md#function-cluster)) |
 | titan-k3s, titan-incus → Internet | Lima's NAT | ghcr images, VM images, OS packages |
 | Mac (127.0.0.1) → titan-k3s | TCP 10250, 10255 · UDP 8472, 5353 | Opened by Lima on its own (kubelet, flannel, mDNS); unused, localhost only. Measured on the Mac; not on Ubuntu. node-exporter listens on the node's port 9100 (chart default `hostNetwork: true`); whether Lima forwards it too is not measured |
 | Customer VM → anywhere outside its network | none | The production rule |

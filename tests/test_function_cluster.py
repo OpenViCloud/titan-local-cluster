@@ -26,6 +26,7 @@ FUNCTION = REPO / "function"
 CLUSTER = FUNCTION / "manifests" / "cluster"
 WORKER = FUNCTION / "manifests" / "worker"
 CRDS = FUNCTION / "manifests" / "crds"
+LOGS = FUNCTION / "manifests" / "logs"
 PINS = FUNCTION / "manifests" / "pins.txt"
 INSTALL = FUNCTION / "host" / "install.sh"
 UNINSTALL = FUNCTION / "host" / "uninstall.sh"
@@ -73,6 +74,7 @@ class RenderTest(unittest.TestCase):
         cls.cluster = render(CLUSTER)
         cls.crds = render(CRDS)
         cls.worker = render(WORKER)
+        cls.logs = render(LOGS)
 
     def test_kata_fc_runtimeclass_is_ours(self):
         rc = [o for o in self.cluster if o["kind"] == "RuntimeClass" and o["metadata"]["name"] == "kata-fc"]
@@ -94,7 +96,7 @@ class RenderTest(unittest.TestCase):
 
     def test_no_image_floats(self):
         seen = 0
-        for obj in self.cluster + self.crds + self.worker:
+        for obj in self.cluster + self.crds + self.worker + self.logs:
             for image in images_of(obj):
                 seen += 1
                 self.assertIn("@sha256:", image, f"{obj['kind']}/{obj['metadata']['name']}: {image}")
@@ -140,12 +142,56 @@ class RenderTest(unittest.TestCase):
             ("", "secrets"): {"create", "patch", "deletecollection"},
             ("serving.knative.dev", "services"): {"get", "create", "patch", "delete"},
             ("serving.knative.dev", "revisions"): {"get"},
-            ("batch", "cronjobs"): {"create", "patch", "delete"},
-        }, "nothing listed but nodes, nothing watched, no Secret read, no pods outside the worker's namespace")
+            ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
+            ("batch", "jobs"): {"list", "patch"},
+        }, "nothing listed but nodes and Jobs, nothing watched, no Secret read, no pods outside the worker's namespace")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
         self.assertEqual(set(pulls["rules"][0]["verbs"]), {"get", "create", "patch", "deletecollection"})
+
+    def test_the_worker_writes_the_log_store_on_the_hosts_loopback(self):
+        deploy = [o for o in self.worker if o["kind"] == "Deployment"][0]
+        env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["VICTORIALOGS_URL"], "http://127.0.0.1:9428")
+        self.assertNotIn("VICTORIALOGS_PASSWORD", env, "the password comes with the token, from the Secret")
+
+    def test_the_log_store_keeps_seven_days_on_the_hosts_loopback_behind_basic_auth(self):
+        # (titan-ops features/ovc-function/design.md#function-logs)
+        deploy = [o for o in self.logs if o["kind"] == "Deployment" and o["metadata"]["name"] == "victorialogs"]
+        self.assertEqual(len(deploy), 1)
+        spec = deploy[0]["spec"]["template"]["spec"]
+        self.assertTrue(spec["hostNetwork"])
+        container = spec["containers"][0]
+        self.assertIn("-httpListenAddr=127.0.0.1:9428", container["args"])
+        self.assertIn("-retentionPeriod=7d", container["args"])
+        self.assertIn("-envflag.enable", container["args"])
+        auth = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in container["env"]}
+        self.assertEqual(auth, {
+            "httpAuth_username": {"name": "victorialogs-auth", "key": "VICTORIALOGS_USERNAME"},
+            "httpAuth_password": {"name": "victorialogs-auth", "key": "VICTORIALOGS_PASSWORD"},
+        })
+        self.assertEqual(deploy[0]["spec"]["strategy"], {"type": "Recreate"})
+
+    def test_vector_ships_only_the_functions_containers_of_tenant_namespaces_as_one_stream_per_function(self):
+        config = [o for o in self.logs if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "vector"][0]["data"]["vector.yaml"]
+        as_json = subprocess.run(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+                                 input=config, capture_output=True, text=True, check=True).stdout
+        vector = json.loads(as_json)
+        source = vector["sources"]["pods"]
+        self.assertEqual(source["include_paths_glob_patterns"], ["/var/log/pods/t-*_*/**"])
+        self.assertLessEqual(source["glob_minimum_cooldown_ms"], 1000, "a cron run's pod lives seconds")
+        remap = vector["transforms"]["function"]["source"]
+        for needed in ('"user-container"', '"function"', '"titan/tenant-id"', '"titan/function-id"', '"titan/version-id"'):
+            self.assertIn(needed, remap)
+        sink = vector["sinks"]["victorialogs"]
+        self.assertEqual(sink["uri"], "http://127.0.0.1:9428/insert/jsonline?_stream_fields=titan_tenant_id,titan_function_id&_msg_field=_msg&_time_field=_time")
+        self.assertEqual(sink["auth"], {"strategy": "basic", "user": "${VICTORIALOGS_USERNAME}", "password": "${VICTORIALOGS_PASSWORD}"})
+        roles = {o["metadata"]["name"]: o for o in self.logs if o["kind"] == "ClusterRole"}
+        rules = {(g, r): set(rule["verbs"]) for rule in roles["titan-function-vector"]["rules"]
+                 for g in rule["apiGroups"] for r in rule["resources"]}
+        self.assertEqual(rules, {("", "pods"): {"get", "list", "watch"}, ("", "namespaces"): {"get", "list", "watch"},
+                                 ("", "nodes"): {"get", "list", "watch"}}, "Vector reads, never writes")
 
     def test_registry_is_ours_and_local(self):
         deploy = [o for o in self.cluster if o["kind"] == "Deployment" and o["metadata"]["name"] == "registry"]
@@ -294,9 +340,9 @@ class ScriptTest(unittest.TestCase):
         self.assertNotRegex(INSTALL.read_text(), r"chown .*\$LOG")
 
     def test_cluster_ports_do_not_meet_limas(self):
-        text = INSTALL.read_text() + CLUSTER.joinpath("registry.yaml").read_text()
+        text = INSTALL.read_text() + CLUSTER.joinpath("registry.yaml").read_text() + LOGS.joinpath("victorialogs.yaml").read_text()
         ports = set(map(int, re.findall(r"(?:https-listen-port|kubelet-arg=port=|127\.0\.0\.1:)\s*(\d{4,5})", text)))
-        self.assertTrue({6444, 10350, 5100} <= ports, ports)
+        self.assertTrue({6444, 10350, 5100, 9428} <= ports, ports)
         self.assertFalse(ports & LIMA_PORTS, ports & LIMA_PORTS)
 
     def run_script(self, script, env, stub_kubectl=False, args=()):
@@ -374,24 +420,28 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("HOST_MEMORY=LOW", result.stdout + result.stderr)
         self.assertNotIn("apply", calls)
 
-    def test_up_applies_crds_then_the_rest_then_the_worker_and_its_token(self):
+    def test_up_applies_crds_then_the_rest_then_the_logs_and_their_secret_then_the_worker_and_its_secret(self):
         with tempfile.TemporaryDirectory() as work:
             kubeconfig = pathlib.Path(work, "kubeconfig")
             kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
             secrets = pathlib.Path(work, "secrets.env")
-            secrets.write_text("TITAN_DB_PASSWORD=x\nINTERNAL_TOKEN=tok-9f3a\n")
+            secrets.write_text("TITAN_DB_PASSWORD=x\nINTERNAL_TOKEN=tok-9f3a\nFUNCTION_LOGS_PASSWORD=logs-7c1e\n")
             result, calls = self.run_script(UP, {"FN_KUBECONFIG": str(kubeconfig), "HOST_MEMINFO": self.meminfo(work, 8000000),
                                                  "FN_SECRETS_ENV": str(secrets)}, stub_kubectl=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         applies = [line for line in calls.splitlines() if " apply " in f" {line} "]
-        self.assertEqual(len(applies), 4, calls)
+        self.assertEqual(len(applies), 6, calls)
         self.assertIn("manifests/crds", applies[0])
         self.assertIn("manifests/cluster", applies[1])
-        self.assertIn("manifests/worker", applies[2])
-        self.assertTrue(applies[3].endswith("-f -"), "the worker's Secret is applied from stdin")
+        self.assertIn("manifests/logs", applies[2])
+        self.assertTrue(applies[3].endswith("-f -"), "the log store's Secret is applied from stdin")
+        self.assertIn("manifests/worker", applies[4])
+        self.assertTrue(applies[5].endswith("-f -"), "the worker's Secret is applied from stdin")
         for line in applies:
             self.assertIn("--server-side", line)
         self.assertNotIn("tok-9f3a", calls, "the token never reaches argv")
+        self.assertNotIn("logs-7c1e", calls, "the log store's password never reaches argv")
+        self.assertIn("victorialogs-auth --from-env-file=/dev/stdin", calls)
         self.assertIn("function-worker-secrets --from-env-file=/dev/stdin", calls)
         for line in calls.splitlines():
             self.assertIn(str(kubeconfig), line, "every call names the function cluster's kubeconfig, never the default")
@@ -404,6 +454,18 @@ class ScriptTest(unittest.TestCase):
                                                  "FN_SECRETS_ENV": str(pathlib.Path(work, "absent.env"))}, stub_kubectl=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("INTERNAL_TOKEN", result.stderr)
+        self.assertNotIn("apply", calls)
+
+    def test_up_without_the_log_stores_password_applies_nothing(self):
+        with tempfile.TemporaryDirectory() as work:
+            kubeconfig = pathlib.Path(work, "kubeconfig")
+            kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
+            secrets = pathlib.Path(work, "secrets.env")
+            secrets.write_text("INTERNAL_TOKEN=tok-9f3a\n")
+            result, calls = self.run_script(UP, {"FN_KUBECONFIG": str(kubeconfig), "HOST_MEMINFO": self.meminfo(work, 8000000),
+                                                 "FN_SECRETS_ENV": str(secrets)}, stub_kubectl=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FUNCTION_LOGS_PASSWORD", result.stderr)
         self.assertNotIn("apply", calls)
 
 

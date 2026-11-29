@@ -58,6 +58,17 @@ spec:
             - name: FunctionSecrets__Keys__k1
               valueFrom:
                 secretKeyRef: {name: control-plane-function-secrets, key: FunctionSecrets__Keys__k1, optional: true}
+            # The function cluster's log store (function/manifests/logs/victorialogs.yaml): the host's 127.0.0.1:9428 through
+            # Lima's user network, its Basic Auth from lima/scripts/bootstrap-secrets.sh (titan-ops
+            # features/ovc-function/design.md#function-logs). Optional, so the pod starts without the Secret.
+            - name: FunctionLogs__Url
+              value: http://host.lima.internal:9428
+            - name: FunctionLogs__Username
+              valueFrom:
+                secretKeyRef: {name: control-plane-function-logs, key: FunctionLogs__Username, optional: true}
+            - name: FunctionLogs__Password
+              valueFrom:
+                secretKeyRef: {name: control-plane-function-logs, key: FunctionLogs__Password, optional: true}
             # A function's URL, http://fn<26>.fn.localhost: Knative's domain (function/manifests/cluster/config-domain.yaml) and
             # domain template, no namespace (config-network.yaml),
             # reached from the host through Kourier's ClusterIP; no TLS on dev

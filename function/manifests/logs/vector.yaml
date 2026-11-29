@@ -1,0 +1,108 @@
+# Vector 0.61.0 on every node: the files the kubelet writes for each container of a tenant's pod (namespaces t-*), the
+# function's own container only (user-container of a Knative pod, function of a cron run; never queue-proxy), each line
+# tagged with the tenant, the function and the version from the pod's labels (titan-ops features/ovc-function/design.md#k8s-templates),
+# sent to VictoriaLogs as one stream per function. On the node's own network: the store listens on the host's loopback.
+# Files are looked for every second (glob_minimum_cooldown_ms), not every minute: a cron run's pod lives seconds.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: vector, namespace: titan-function-logs}
+---
+# kubernetes_logs reads the pods of its node, their namespaces and the node itself; nothing else, and nothing written.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: titan-function-vector}
+rules:
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: titan-function-vector}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: titan-function-vector}
+subjects:
+  - {kind: ServiceAccount, name: vector, namespace: titan-function-logs}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: vector, namespace: titan-function-logs}
+data:
+  vector.yaml: |
+    data_dir: /vector-data
+    sources:
+      pods:
+        type: kubernetes_logs
+        include_paths_glob_patterns: ["/var/log/pods/t-*_*/**"]
+        glob_minimum_cooldown_ms: 1000
+    transforms:
+      function:
+        type: remap
+        inputs: [pods]
+        drop_on_abort: true
+        source: |
+          container = .kubernetes.container_name
+          if container != "user-container" && container != "function" { abort }
+          tenant = .kubernetes.pod_labels."titan/tenant-id"
+          function = .kubernetes.pod_labels."titan/function-id"
+          if tenant == null || function == null { abort }
+          . = {
+            "_time": .timestamp,
+            "_msg": .message,
+            "stream": .stream,
+            "titan_tenant_id": tenant,
+            "titan_function_id": function,
+            "titan_version_id": .kubernetes.pod_labels."titan/version-id",
+          }
+    sinks:
+      victorialogs:
+        type: http
+        inputs: [function]
+        uri: http://127.0.0.1:9428/insert/jsonline?_stream_fields=titan_tenant_id,titan_function_id&_msg_field=_msg&_time_field=_time
+        encoding: {codec: json}
+        framing: {method: newline_delimited}
+        compression: gzip
+        auth:
+          strategy: basic
+          user: "${VICTORIALOGS_USERNAME}"
+          password: "${VICTORIALOGS_PASSWORD}"
+        batch: {timeout_secs: 1}
+        healthcheck: {enabled: false}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: vector, namespace: titan-function-logs}
+spec:
+  selector: {matchLabels: {app: vector}}
+  template:
+    metadata: {labels: {app: vector}}
+    spec:
+      serviceAccountName: vector
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: vector
+          image: docker.io/timberio/vector:0.61.0-distroless-libc@sha256:1a3451978644d5cd4b99a0b28c990791e2f7e1efbea4184122f1c59a56448143
+          args: [--config, /etc/vector/vector.yaml]
+          env:
+            - name: VECTOR_SELF_NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          envFrom:
+            - secretRef: {name: victorialogs-auth}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/vector, readOnly: true}
+            - {name: pods, mountPath: /var/log/pods, readOnly: true}
+            - {name: data, mountPath: /vector-data}
+      volumes:
+        - name: config
+          configMap: {name: vector}
+        - name: pods
+          hostPath: {path: /var/log/pods, type: Directory}
+        - name: data
+          hostPath: {path: /var/lib/fn-cluster/vector, type: DirectoryOrCreate}

@@ -1,0 +1,10 @@
+# The function cluster's logs (titan-ops features/ovc-function/design.md#function-logs): VictoriaLogs keeps seven days of
+# what the functions print, Vector ships it from every node, and the function worker writes the line of a cron run
+# stopped at its timeout. function/up.sh applies it after the cluster, then writes the store's Basic Auth Secret from
+# secrets.env.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - victorialogs.yaml
+  - vector.yaml
