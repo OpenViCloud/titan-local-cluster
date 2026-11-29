@@ -7,7 +7,7 @@
 #   bash function/verify.sh
 #
 # FN_KUBECONFIG as in up.sh. TITAN_KUBECONFIG (titan-k3s's) adds one INFO line, the restart count of dev's containers, to compare
-# between two runs; it is not a check. The log store's checks read FUNCTION_LOGS_PASSWORD of the local cluster's secrets.env
+# between two runs; it is not a check. The log store's second check reads FUNCTION_LOGS_PASSWORD of the local cluster's secrets.env
 # (FN_SECRETS_ENV stands in for ~/.config/titan-local-cluster/secrets.env), so run it as the user that owns that file.
 set -uo pipefail
 
