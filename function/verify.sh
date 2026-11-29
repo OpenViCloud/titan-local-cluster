@@ -15,6 +15,8 @@ kubeconfig=${FN_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}
 kc=(kubectl --kubeconfig "$kubeconfig")
 command -v kubectl >/dev/null || kc=(k3s kubectl --kubeconfig "$kubeconfig")
 REGISTRY=http://127.0.0.1:5100
+LOGS=http://127.0.0.1:9428
+secrets_env=${FN_SECRETS_ENV:-$HOME/.config/titan-local-cluster/secrets.env}
 NS=fn-sample
 fails=0
 pass() { echo "PASS $1"; }
@@ -87,6 +89,17 @@ Y
     case "$body" in "hello kernel="*) pass "cold request answered" ;; *) fail "cold request answered: '$body'" ;; esac
   fi
 fi
+
+echo "# the log store"
+check "log store refuses a request without credentials (401)" bash -c "[ \"\$(curl -s -o /dev/null -w '%{http_code}' '$LOGS/select/logsql/query?query=*&limit=1')\" = 401 ]"
+# The password goes to curl on stdin (-K -), never argv.
+logs_password=$(sed -n '/^FUNCTION_LOGS_PASSWORD=/{s///p;q}' "$secrets_env" 2>/dev/null)
+if [ -n "$logs_password" ] && [ "$(printf 'user = "titan:%s"\n' "$logs_password" | curl -s -K - -o /dev/null -w '%{http_code}' "$LOGS/select/logsql/query?query=*&limit=1")" = 200 ]; then
+  pass "log store answers its user (200)"
+else
+  fail "log store answers its user (200): FUNCTION_LOGS_PASSWORD of $secrets_env"
+fi
+unset logs_password
 
 if [ -n "${TITAN_KUBECONFIG:-}" ]; then
   echo "# dev's pods"

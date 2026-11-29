@@ -3,7 +3,8 @@
 # function worker on the function cluster of this host (function/host/install.sh first). No sudo. The worker's token is
 # the dev control plane's internal token, and the log store's password FUNCTION_LOGS_PASSWORD, both read from secrets.env
 # (docs/topology.md#secrets): the local cluster is up first. Safe to run again: a second run changed none of the ConfigMaps, Services,
-# Deployments and the RuntimeClass it applies (server-side apply; CRDs, RBAC, webhooks and Secrets were not compared).
+# Deployments and the RuntimeClass it applies (server-side apply; CRDs, RBAC, webhooks and Secrets were not compared;
+# measured before the log store, whose objects were not compared).
 #
 #   bash function/up.sh
 #

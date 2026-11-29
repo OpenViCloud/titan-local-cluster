@@ -20,7 +20,7 @@
 #     networks and IPv6 masquerade rules. ufw is not touched;
 #   - downloads: get.k3s.io and github.com (k3s), ghcr.io (kata-deploy chart, job image), quay.io (kata-deploy and kubectl
 #     images; the kubectl one is `latest`); docker.io and gcr.io images later.
-# Then `bash function/up.sh` (no sudo) puts Knative, Kourier and the registry on it. The last step runs
+# Then `bash function/up.sh` (no sudo) puts Knative, Kourier, the registry, the log store and the worker on it. The last step runs
 # `systemctl disable k3s`: k3s holds about 2 GiB that the Lima VMs need. `sudo systemctl start k3s` starts it; `stop k3s` ends
 # the server only (KillMode=process), `sudo k3s-killall.sh` is k3s's script to end the
 # containers (whether it ends Kata pods is not measured).

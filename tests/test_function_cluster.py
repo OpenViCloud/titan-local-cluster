@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The function cluster of function/ (k3s + Kata `fc` + Knative + registry on the Ubuntu dev host).
+"""The function cluster of function/ (k3s + Kata `fc` + Knative + registry + log store on the Ubuntu dev host).
 
 What must hold without the cluster: the manifests render, nothing floats (every image in manifests/ is a digest, every downloaded
 release manifest still has the SHA-256 pinned in function/manifests/pins.txt), the Kata RuntimeClass carries our own
