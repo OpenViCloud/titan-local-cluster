@@ -20,7 +20,7 @@ spec:
       containers:
         - name: function-worker
           # OpenViCloud/titan-function-worker@dcc0db96 (main), the digest its CI pushed.
-          image: ghcr.io/openvicloud/titan-function-worker@sha256:8d643f593aca3cb6bcb3d759fdb40297b62498dfb71fd7020630b0f979c71941
+          image: ghcr.io/openvicloud/titan-function-worker@sha256:0bba5c64e3146c9cab26daab3fe499fe8f348856e100d5d2d95b2759abf18e0b
           env:
             - {name: CP_BASE_URL, value: "http://api.localhost:8080"}
             - {name: FUNCTION_CLUSTER_ID, value: local-function}
