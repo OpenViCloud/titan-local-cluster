@@ -2,7 +2,8 @@
 # own namespace (function-runtime.sync, function.deploy); write a tenant's namespace and what isolates it (template 1), a
 # version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and read the Service, its
 # revisions and the CronJob (function.deploy, function.delete, function.suspend, function.resume, the reconciler); read
-# and mark the CronJobs' runs (the line of a run stopped at its timeout). Tenant namespaces are made on the fly, so those rules are cluster-wide
+# and mark the CronJobs' runs (the line of a run stopped at its timeout); list the pods of every function, to count the
+# instances alive each minute for billing (not a command: titan-ops features/ovc-function/design.md#function-billing). Tenant namespaces are made on the fly, so those rules are cluster-wide
 # (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
 apiVersion: v1
 kind: ServiceAccount
@@ -14,6 +15,10 @@ metadata: {name: titan-function-worker}
 rules:
   - apiGroups: [""]
     resources: [nodes]
+    verbs: [list]
+  # The count of the instances alive: every Running pod of a function, in every tenant namespace; read, never written here.
+  - apiGroups: [""]
+    resources: [pods]
     verbs: [list]
   # Server-side apply is one PATCH: create when the object is missing, patch when it is there; the worker never reads
   # these back, so no get (none on Secrets above all). The Service and the CronJob below are read back: a suspension
