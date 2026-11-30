@@ -134,6 +134,7 @@ class RenderTest(unittest.TestCase):
                         for g in rule["apiGroups"] for r in rule["resources"]}
         self.assertEqual(cluster_wide, {
             ("", "nodes"): {"list"},
+            ("", "pods"): {"list"},
             ("", "namespaces"): {"create", "patch"},
             ("", "serviceaccounts"): {"create", "patch"},
             ("", "resourcequotas"): {"create", "patch"},
@@ -144,7 +145,7 @@ class RenderTest(unittest.TestCase):
             ("serving.knative.dev", "revisions"): {"get"},
             ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
             ("batch", "jobs"): {"list", "patch"},
-        }, "nothing listed but nodes and Jobs, nothing watched, no Secret read, no pods outside the worker's namespace")
+        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
