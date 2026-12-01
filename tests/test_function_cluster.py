@@ -29,6 +29,7 @@ CRDS = FUNCTION / "manifests" / "crds"
 LOGS = FUNCTION / "manifests" / "logs"
 PINS = FUNCTION / "manifests" / "pins.txt"
 INSTALL = FUNCTION / "host" / "install.sh"
+NODE_IMAGES = FUNCTION / "host" / "node-images.sh"
 UNINSTALL = FUNCTION / "host" / "uninstall.sh"
 UP = FUNCTION / "up.sh"
 VERIFY = FUNCTION / "verify.sh"
@@ -341,6 +342,58 @@ class ScriptTest(unittest.TestCase):
         # a log left by an earlier run may belong to the user: root cannot write over it in /tmp (fs.protected_regular)
         for script in (INSTALL, UNINSTALL):
             self.assertRegex(script.read_text(), r'rm -f "\$LOG"', script.name)
+
+    # node.status.images lists the 50 largest images of a machine unless the kubelet is told otherwise, and the function
+    # worker decides which runtime a machine has from that list (titan-ops features/ovc-function/design.md#runtimes): a
+    # runtime image of 0.8 MiB falls off it as soon as the machine holds 50 larger ones.
+    def run_node_images(self, directory, **env):
+        return subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                              env={**os.environ, "KUBELET_DROPIN_DIR": str(directory), "NODE_IMAGES_NO_SYSTEMD": "1", **env})
+
+    def test_node_images_lifts_the_kubelets_limit_in_a_drop_in_and_only_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.run_node_images(directory)
+            dropin = pathlib.Path(directory) / "90-titan-node-images.conf"
+            text = dropin.read_text()
+            dropin_stat = dropin.stat().st_mtime_ns
+            second = self.run_node_images(directory)
+
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", first.stdout)
+            self.assertIn("kind: KubeletConfiguration", text)
+            self.assertRegex(text, r"(?m)^nodeStatusMaxImages: -1$")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertIn("NODE_IMAGES_RESULT=ALREADY", second.stdout)
+            self.assertEqual(dropin.stat().st_mtime_ns, dropin_stat, "a drop-in that is already right is not written again")
+
+    def test_node_images_replaces_a_drop_in_that_says_another_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dropin = pathlib.Path(directory) / "90-titan-node-images.conf"
+            dropin.write_text("apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nnodeStatusMaxImages: 100\n")
+
+            result = self.run_node_images(directory)
+
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+            self.assertRegex(dropin.read_text(), r"(?m)^nodeStatusMaxImages: -1$")
+            self.assertNotIn("100", dropin.read_text())
+
+    def test_node_images_needs_root_where_it_restarts_k3s(self):
+        if os.geteuid() == 0:
+            self.skipTest("the check is for a user who is not root")
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                                    env={**os.environ, "KUBELET_DROPIN_DIR": directory})
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("sudo", result.stderr)
+            self.assertEqual(list(pathlib.Path(directory).iterdir()), [], "nothing is written before the root check")
+
+    def test_install_lifts_the_limit_before_k3s_first_starts(self):
+        code = "\n".join(line for line in INSTALL.read_text().splitlines() if not line.lstrip().startswith("#"))
+
+        self.assertIn("node-images.sh", code)
+        self.assertLess(code.index("node-images.sh"), code.index("get.k3s.io"), "the kubelet reads it when it starts")
+        subprocess.run(["bash", "-n", str(NODE_IMAGES)], check=True)
 
     def test_install_log_is_not_chowned(self):
         # root cannot append to a file another user owns in /tmp (fs.protected_regular): tee failed on it.

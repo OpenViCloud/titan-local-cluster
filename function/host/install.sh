@@ -96,6 +96,10 @@ mirrors:
     endpoint: ["http://localhost:5100"]
 T
 
+# The kubelet lists the 50 largest images of a machine unless told otherwise, and the function worker reads that list to
+# know which runtime a machine has: node-images.sh lifts the limit, and the kubelet reads it when k3s first starts.
+bash "$here/node-images.sh"
+
 if ! command -v k3s >/dev/null; then
   curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" INSTALL_K3S_EXEC="server \
     --disable traefik --disable metrics-server --disable servicelb --write-kubeconfig-mode 644 \
