@@ -9,7 +9,8 @@
 # pod does not restart). The script then asks the kubelet itself (its configz endpoint, through the API server) until it
 # reports nodeStatusMaxImages -1: a Ready node can be a stale Ready, so Ready proves nothing about the new kubelet. When the
 # kubelet does not report it in time, or the restart fails, the old drop-in is put back (or the new one removed), k3s is
-# started again, and the script exits 1.
+# started again, and the script exits 1 (an old file that already said the same is removed, not put back). The calls to k3s are
+# bounded: a request timeout on kubectl, `timeout 300` on the restart.
 # `sudo bash function/host/node-images.sh` on a host that is already installed; install.sh runs it before k3s first starts.
 # Last line: NODE_IMAGES_RESULT=CHANGED (written; k3s restarted and the kubelet reports the setting, if k3s ran) or ALREADY
 # (the file is right and, if k3s runs, the kubelet reports the setting).
@@ -31,12 +32,19 @@ if [ -z "${NODE_IMAGES_SKIP_ROOT_CHECK:-}" ] && [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-k3s_running() { [ -z "${NODE_IMAGES_NO_SYSTEMD:-}" ] && systemctl is-active --quiet k3s; }
+# Running means anything but "not there or stopped": `is-active` is not zero while the unit is activating (k3s waits for READY with
+# no start timeout), and a kubelet that is still starting may already have read its configuration.
+k3s_running() {
+  [ -z "${NODE_IMAGES_NO_SYSTEMD:-}" ] || return 1
+  case "$(systemctl is-active k3s 2>/dev/null || true)" in
+    inactive|unknown|"") return 1 ;;
+  esac
+}
 kubelet_has_it() {
   local node
-  node=$(k3s kubectl --kubeconfig "$kubeconfig" get node -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || return 1
+  node=$(k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get node -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || return 1
   [ -n "$node" ] || return 1
-  k3s kubectl --kubeconfig "$kubeconfig" get --raw "/api/v1/nodes/$node/proxy/configz" 2>/dev/null | grep -q '"nodeStatusMaxImages":-1'
+  k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get --raw "/api/v1/nodes/$node/proxy/configz" 2>/dev/null | grep -q '"nodeStatusMaxImages":-1[,}]'
 }
 
 mkdir -p "$dir"
@@ -49,7 +57,8 @@ fi
 
 had=0
 backup=$(mktemp)
-trap 'rm -f "$backup"' EXIT
+new=""
+trap 'rm -f "$backup" "$new"' EXIT
 if [ -f "$file" ]; then cp "$file" "$backup"; had=1; fi
 new=$(mktemp "$dir/.90-titan-node-images.XXXXXX")
 printf '%s\n' "$want" > "$new"
@@ -58,7 +67,7 @@ mv -f "$new" "$file"
 
 if [ "$running" = 1 ]; then
   ok=1
-  systemctl restart k3s || ok=0
+  timeout 300 systemctl restart k3s || ok=0
   if [ "$ok" = 1 ]; then
     ok=0
     for _ in $(seq 1 "$tries"); do
@@ -68,8 +77,9 @@ if [ "$running" = 1 ]; then
   fi
   if [ "$ok" = 0 ]; then
     echo "ERROR: k3s did not restart, or its kubelet does not report nodeStatusMaxImages -1: the old drop-in is put back and k3s is started again" >&2
-    if [ "$had" = 1 ]; then cp "$backup" "$file"; else rm -f "$file"; fi
-    systemctl restart k3s || true
+    # An old file that says something else goes back; a file that already said this (and did not work) is not kept.
+    if [ "$had" = 1 ] && [ "$(cat "$backup")" != "$want" ]; then cp "$backup" "$file"; else rm -f "$file"; fi
+    timeout 300 systemctl restart k3s || true
     exit 1
   fi
 fi
