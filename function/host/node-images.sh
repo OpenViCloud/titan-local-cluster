@@ -37,9 +37,9 @@ fi
 # Running means active, activating or reloading: `is-active` is not zero while the unit is activating (k3s waits for READY with no
 # start timeout), and a kubelet that is still starting may already have read its configuration. A failed or stopping k3s is not
 # running here: install.sh starts it itself, and a restart of a failed unit would abort the repair of a broken k3s. (A k3s that
-# crash-loops under Restart=always reports `activating`, so it counts as running: the script then rolls back after its waits and
-# exits 1.) A k3s that is not running is not started and not checked: `systemctl start k3s` reads the file, and the last line
-# is CHANGED, which then means the file is written.
+# crash-loops under Restart=always reports `activating`, so it counts as running: the restart fails, the script rolls back (it waits
+# for the kubelet only when the restart itself succeeded) and exits 1.) A k3s that is not running is not started and not checked:
+# the k3s that starts later reads the file, and the last line is CHANGED, which then means the file is written.
 k3s_running() {
   [ -z "${NODE_IMAGES_NO_SYSTEMD:-}" ] || return 1
   case "$(systemctl is-active k3s 2>/dev/null || true)" in
