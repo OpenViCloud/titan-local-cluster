@@ -36,7 +36,10 @@ fi
 
 # Running means active, activating or reloading: `is-active` is not zero while the unit is activating (k3s waits for READY with no
 # start timeout), and a kubelet that is still starting may already have read its configuration. A failed or stopping k3s is not
-# running here: install.sh starts it itself, and a restart of a failed unit would abort the repair of a broken k3s.
+# running here: install.sh starts it itself, and a restart of a failed unit would abort the repair of a broken k3s. (A k3s that
+# crash-loops under Restart=always reports `activating`, so it counts as running: the script then rolls back after its waits and
+# exits 1.) A k3s that is not running is not started and not checked: `systemctl start k3s` reads the file, and the last line
+# is CHANGED, which then means the file is written.
 k3s_running() {
   [ -z "${NODE_IMAGES_NO_SYSTEMD:-}" ] || return 1
   case "$(systemctl is-active k3s 2>/dev/null || true)" in
@@ -49,6 +52,7 @@ kubelet_has_it() {
   node=$(k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get node -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || return 1
   [ -n "$node" ] || return 1
   local configz
+  # Captured, not piped into `grep -q`: under pipefail a grep that exits at the first match can make the pipeline fail (SIGPIPE).
   configz=$(k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get --raw "/api/v1/nodes/$node/proxy/configz" 2>/dev/null) || return 1
   grep -q '"nodeStatusMaxImages":-1[,}]' <<<"$configz"
 }
