@@ -8,6 +8,8 @@
 #   - a thin pool `devpool` for containerd's `devmapper` snapshotter (Kata hands a pod's rootfs to Firecracker as a block
 #     device only from that snapshotter): two sparse files under /var/lib/fn-cluster, rebuilt every time k3s starts by a
 #     drop-in of k3s.service and /usr/local/lib/fn-cluster/devpool.sh;
+#   - a kubelet drop-in, /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/90-titan-node-images.conf (function/host/node-images.sh, run
+#     before k3s first starts; on a host that already runs k3s it restarts k3s), so that node.status.images lists every image;
 #   - k3s (installer from get.k3s.io, binary from github.com, version pinned, the installer script itself is not hash-pinned) with
 #     --secrets-encryption, API port 6444 and kubelet port 10350, both on every interface of the host (Lima's VMs hold 6443
 #     and 10250 on 127.0.0.1); flannel host-gw (Lima holds UDP 8472). /usr/local/bin/k3s and its links, the service file,
