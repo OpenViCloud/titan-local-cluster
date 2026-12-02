@@ -499,10 +499,10 @@ esac
             self.assertIn("ERROR", result.stderr)
             self.assertFalse((dropin_dir / "90-titan-node-images.conf").exists(), "no file left that the kubelet does not honour")
 
-    def test_node_images_treats_a_k3s_that_is_still_starting_as_running(self):
+    def test_node_images_treats_a_k3s_that_is_starting_or_reloading_as_running(self):
         # `systemctl is-active` is not zero while the unit is activating (k3s waits for READY with no start timeout): the kubelet may
         # already have read its configuration, so the script restarts it as for any running k3s.
-        for word in ("activating", "failed", "deactivating"):
+        for word in ("activating", "reloading"):
             with self.subTest(state=word), tempfile.TemporaryDirectory() as root:
                 bin_dir, state, dropin_dir = self.fake_k3s_host(root, state_word=word)
 
@@ -510,6 +510,19 @@ esac
 
                 self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
                 self.assertEqual((state / "calls").read_text().count("systemctl restart k3s"), 1)
+
+    def test_node_images_does_not_start_a_k3s_that_is_failed_or_being_stopped(self):
+        # install.sh starts k3s itself; a node-images.sh that restarted a failed unit would abort the repair of a broken k3s.
+        for word in ("failed", "deactivating", "inactive", "unknown"):
+            with self.subTest(state=word), tempfile.TemporaryDirectory() as root:
+                bin_dir, state, dropin_dir = self.fake_k3s_host(root, state_word=word)
+
+                result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+                self.assertNotIn("systemctl restart", (state / "calls").read_text())
+                self.assertTrue((dropin_dir / "90-titan-node-images.conf").exists())
 
     def test_node_images_removes_a_file_the_kubelet_does_not_honour_even_when_the_file_was_already_right(self):
         with tempfile.TemporaryDirectory() as root:

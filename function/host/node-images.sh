@@ -10,7 +10,9 @@
 # reports nodeStatusMaxImages -1: a Ready node can be a stale Ready, so Ready proves nothing about the new kubelet. When the
 # kubelet does not report it in time, or the restart fails, the old drop-in is put back (or the new one removed), k3s is
 # started again, and the script exits 1 (an old file that already said the same is removed, not put back). The calls to k3s are
-# bounded: a request timeout on kubectl, `timeout 300` on the restart.
+# bounded one by one: a request timeout on kubectl, `timeout 300` on the restart (the loop adds up the calls). A restart that
+# hits the 300 s leaves k3s `activating` (the systemd job is not cancelled): the script rolls back and exits 1 anyway; check
+# `systemctl is-active k3s` and run it again.
 # `sudo bash function/host/node-images.sh` on a host that is already installed; install.sh runs it before k3s first starts.
 # Last line: NODE_IMAGES_RESULT=CHANGED (written; k3s restarted and the kubelet reports the setting, if k3s ran) or ALREADY
 # (the file is right and, if k3s runs, the kubelet reports the setting).
@@ -32,19 +34,23 @@ if [ -z "${NODE_IMAGES_SKIP_ROOT_CHECK:-}" ] && [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-# Running means anything but "not there or stopped": `is-active` is not zero while the unit is activating (k3s waits for READY with
-# no start timeout), and a kubelet that is still starting may already have read its configuration.
+# Running means active, activating or reloading: `is-active` is not zero while the unit is activating (k3s waits for READY with no
+# start timeout), and a kubelet that is still starting may already have read its configuration. A failed or stopping k3s is not
+# running here: install.sh starts it itself, and a restart of a failed unit would abort the repair of a broken k3s.
 k3s_running() {
   [ -z "${NODE_IMAGES_NO_SYSTEMD:-}" ] || return 1
   case "$(systemctl is-active k3s 2>/dev/null || true)" in
-    inactive|unknown|"") return 1 ;;
+    active|activating|reloading) return 0 ;;
   esac
+  return 1
 }
 kubelet_has_it() {
   local node
   node=$(k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get node -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || return 1
   [ -n "$node" ] || return 1
-  k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get --raw "/api/v1/nodes/$node/proxy/configz" 2>/dev/null | grep -q '"nodeStatusMaxImages":-1[,}]'
+  local configz
+  configz=$(k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get --raw "/api/v1/nodes/$node/proxy/configz" 2>/dev/null) || return 1
+  grep -q '"nodeStatusMaxImages":-1[,}]' <<<"$configz"
 }
 
 mkdir -p "$dir"
