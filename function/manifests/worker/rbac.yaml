@@ -18,9 +18,9 @@ rules:
   - apiGroups: [""]
     resources: [nodes]
     verbs: [list]
-  # The count of the instances alive (every Running pod of a function, in every tenant namespace, but not a pull pod or the pod
-  # of a cron run) and the time each cron run
-  # ran (the pods of the Jobs, of every phase); read, never written here.
+  # The count of the instances alive (every Running pod of a function, in every tenant namespace, but not a pull pod or
+  # the pod of a cron run) and the time each cron run ran (the pods of the Jobs, of every phase); read, never written
+  # here.
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
