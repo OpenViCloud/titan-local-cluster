@@ -29,6 +29,7 @@ CRDS = FUNCTION / "manifests" / "crds"
 LOGS = FUNCTION / "manifests" / "logs"
 PINS = FUNCTION / "manifests" / "pins.txt"
 INSTALL = FUNCTION / "host" / "install.sh"
+NODE_IMAGES = FUNCTION / "host" / "node-images.sh"
 UNINSTALL = FUNCTION / "host" / "uninstall.sh"
 UP = FUNCTION / "up.sh"
 VERIFY = FUNCTION / "verify.sh"
@@ -341,6 +342,237 @@ class ScriptTest(unittest.TestCase):
         # a log left by an earlier run may belong to the user: root cannot write over it in /tmp (fs.protected_regular)
         for script in (INSTALL, UNINSTALL):
             self.assertRegex(script.read_text(), r'rm -f "\$LOG"', script.name)
+
+    # node.status.images lists the 50 largest images of a machine unless the kubelet is told otherwise, and the function
+    # worker decides which runtime a machine has from that list (titan-ops features/ovc-function/design.md#runtimes): a
+    # runtime image of 0.8 MiB falls off it as soon as the machine holds 50 larger ones.
+    def run_node_images(self, directory, **env):
+        # No root and no k3s: the two checks that need them are switched off.
+        return subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                              env={**os.environ, "KUBELET_DROPIN_DIR": str(directory), "NODE_IMAGES_NO_SYSTEMD": "1",
+                                   "NODE_IMAGES_SKIP_ROOT_CHECK": "1", **env})
+
+    def fake_k3s_host(self, root, active=True, restart_fails=False, state_word=None):
+        # Stand-ins for systemctl and k3s on PATH. The fake kubelet reports the setting (configz) only when the drop-in says it
+        # AND `systemctl restart k3s` ran at some point (each test runs the script once): a kubelet reads its drop-ins when it starts.
+        bin_dir = pathlib.Path(root) / "bin"
+        state = pathlib.Path(root) / "state"
+        bin_dir.mkdir()
+        state.mkdir()
+        dropin_dir = pathlib.Path(root) / "dropin"
+        (bin_dir / "systemctl").write_text(f"""#!/bin/bash
+echo "systemctl $*" >> {state}/calls
+case "$1" in
+  is-active) echo {state_word or ('active' if active else 'inactive')}; {'exit 0' if (active and not state_word) else 'exit 3'} ;;
+  restart) {'exit 1' if restart_fails else f'touch {state}/restarted; exit 0'} ;;
+esac
+""")
+        (bin_dir / "k3s").write_text(f"""#!/bin/bash
+echo "k3s $*" >> {state}/calls
+case "$*" in
+  *"get node -o jsonpath"*) echo fake ;;
+  *"get --raw"*"/configz") if [ -e {state}/restarted ] && grep -q '^nodeStatusMaxImages: -1$' {dropin_dir}/90-titan-node-images.conf 2>/dev/null; then
+      echo '{{"kubeletconfig":{{"nodeStatusMaxImages":-1}}}}'; else echo '{{"kubeletconfig":{{"nodeStatusMaxImages":50}}}}'; fi ;;
+  *) exit 0 ;;
+esac
+""")
+        for f in (bin_dir / "systemctl", bin_dir / "k3s"):
+            f.chmod(0o755)
+        return bin_dir, state, dropin_dir
+
+    def run_node_images_on_fake_k3s(self, bin_dir, dropin_dir, **env):
+        return subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "KUBELET_DROPIN_DIR": str(dropin_dir),
+                                   "NODE_IMAGES_SKIP_ROOT_CHECK": "1", "NODE_IMAGES_WAIT_TRIES": "3", "NODE_IMAGES_WAIT_SLEEP": "0.05",
+                                   **env})
+
+    def test_node_images_lifts_the_kubelets_limit_in_a_drop_in_and_only_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.run_node_images(directory)
+            dropin = pathlib.Path(directory) / "90-titan-node-images.conf"
+            text = dropin.read_text()
+            dropin_stat = dropin.stat().st_mtime_ns
+            second = self.run_node_images(directory)
+
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", first.stdout)
+            self.assertIn("kind: KubeletConfiguration", text)
+            self.assertRegex(text, r"(?m)^nodeStatusMaxImages: -1$")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertIn("NODE_IMAGES_RESULT=ALREADY", second.stdout)
+            self.assertEqual(dropin.stat().st_mtime_ns, dropin_stat, "a drop-in that is already right is not written again")
+            self.assertEqual([p.name for p in pathlib.Path(directory).iterdir()], ["90-titan-node-images.conf"],
+                             "no temporary file is left behind (the drop-in is written by rename)")
+
+    def test_node_images_replaces_a_drop_in_that_says_another_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dropin = pathlib.Path(directory) / "90-titan-node-images.conf"
+            dropin.write_text("apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nnodeStatusMaxImages: 100\n")
+
+            result = self.run_node_images(directory)
+
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+            self.assertRegex(dropin.read_text(), r"(?m)^nodeStatusMaxImages: -1$")
+            self.assertNotIn("100", dropin.read_text())
+
+    def test_node_images_needs_root(self):
+        if os.geteuid() == 0:
+            self.skipTest("the check is for a user who is not root")
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                                    env={**os.environ, "KUBELET_DROPIN_DIR": directory})
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("sudo", result.stderr)
+            self.assertEqual(list(pathlib.Path(directory).iterdir()), [], "nothing is written before the root check")
+
+    def test_node_images_skipping_the_systemd_part_does_not_skip_the_root_check(self):
+        if os.geteuid() == 0:
+            self.skipTest("the check is for a user who is not root")
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(["bash", str(NODE_IMAGES)], capture_output=True, text=True,
+                                    env={**os.environ, "KUBELET_DROPIN_DIR": directory, "NODE_IMAGES_NO_SYSTEMD": "1"})
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(pathlib.Path(directory).iterdir()), [])
+
+    def test_node_images_restarts_a_running_k3s_and_waits_for_the_kubelet_to_report_the_setting(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root)
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+            calls = (state / "calls").read_text()
+            self.assertEqual(calls.count("systemctl restart k3s"), 1)
+            self.assertIn("/configz", calls, "the script asks the kubelet, not only the Node object (its Ready can be stale)")
+
+    def test_node_images_does_not_restart_a_k3s_that_is_not_running(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root, active=False)
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+            self.assertNotIn("systemctl restart", (state / "calls").read_text())
+            self.assertTrue((dropin_dir / "90-titan-node-images.conf").exists())
+
+    def test_node_images_is_not_already_while_the_running_kubelet_does_not_have_it(self):
+        # The file is right but the kubelet was never restarted after it was written (an earlier run died on the restart).
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root)
+            dropin_dir.mkdir()
+            (dropin_dir / "90-titan-node-images.conf").write_text(
+                "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nnodeStatusMaxImages: -1\n")
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+            self.assertEqual((state / "calls").read_text().count("systemctl restart k3s"), 1)
+
+    def test_node_images_puts_the_old_file_back_when_the_restart_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root, restart_fails=True)
+            dropin_dir.mkdir()
+            old = "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nnodeStatusMaxImages: 100\n"
+            (dropin_dir / "90-titan-node-images.conf").write_text(old)
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("NODE_IMAGES_RESULT=", result.stdout)
+            self.assertIn("ERROR", result.stderr)
+            self.assertEqual((dropin_dir / "90-titan-node-images.conf").read_text(), old)
+            self.assertEqual((state / "calls").read_text().count("systemctl restart k3s"), 2, "k3s is started again with the old file")
+            self.assertNotIn("/configz", (state / "calls").read_text(), "a restart that failed is not waited on")
+
+    def test_node_images_removes_the_file_it_wrote_when_the_kubelet_never_reports_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root)
+            # a kubelet that ignores the file: configz never says -1
+            (bin_dir / "k3s").write_text("#!/bin/bash\ncase \"$*\" in *configz) echo '{\"kubeletconfig\":{\"nodeStatusMaxImages\":50}}';; *'get node -o jsonpath'*) echo fake;; esac\n")
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ERROR", result.stderr)
+            self.assertFalse((dropin_dir / "90-titan-node-images.conf").exists(), "no file left that the kubelet does not honour")
+
+    def test_node_images_treats_a_k3s_that_is_starting_or_reloading_as_running(self):
+        # `systemctl is-active` is not zero while the unit is activating (k3s waits for READY with no start timeout): the kubelet may
+        # already have read its configuration, so the script restarts it as for any running k3s.
+        for word in ("activating", "reloading"):
+            with self.subTest(state=word), tempfile.TemporaryDirectory() as root:
+                bin_dir, state, dropin_dir = self.fake_k3s_host(root, state_word=word)
+
+                result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+                self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+                self.assertEqual((state / "calls").read_text().count("systemctl restart k3s"), 1)
+
+    def test_node_images_does_not_start_a_k3s_that_is_failed_or_being_stopped(self):
+        # install.sh starts k3s itself; a node-images.sh that restarted a failed unit would abort the repair of a broken k3s.
+        for word in ("failed", "deactivating", "inactive", "unknown"):
+            with self.subTest(state=word), tempfile.TemporaryDirectory() as root:
+                bin_dir, state, dropin_dir = self.fake_k3s_host(root, state_word=word)
+
+                result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("NODE_IMAGES_RESULT=CHANGED", result.stdout)
+                self.assertNotIn("systemctl restart", (state / "calls").read_text())
+                self.assertTrue((dropin_dir / "90-titan-node-images.conf").exists())
+
+    def test_node_images_removes_a_file_the_kubelet_does_not_honour_even_when_the_file_was_already_right(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root)
+            dropin_dir.mkdir()
+            (dropin_dir / "90-titan-node-images.conf").write_text(
+                "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nnodeStatusMaxImages: -1\n")
+            (bin_dir / "k3s").write_text("#!/bin/bash\ncase \"$*\" in *configz) echo '{\"kubeletconfig\":{\"nodeStatusMaxImages\":50}}';; *'get node -o jsonpath'*) echo fake;; esac\n")
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((dropin_dir / "90-titan-node-images.conf").exists(), "putting back the same file would keep a setting that does not work")
+
+    def test_node_images_does_not_take_minus_ten_for_minus_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root)
+            (bin_dir / "k3s").write_text("#!/bin/bash\ncase \"$*\" in *configz) echo '{\"kubeletconfig\":{\"nodeStatusMaxImages\":-10}}';; *'get node -o jsonpath'*) echo fake;; esac\n")
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_node_images_bounds_its_calls_to_k3s(self):
+        code = "\n".join(line for line in NODE_IMAGES.read_text().splitlines() if not line.lstrip().startswith("#"))
+
+        self.assertEqual(code.count("--request-timeout="), code.count("kubectl --kubeconfig"), "every kubectl call has a request timeout")
+        self.assertGreater(code.count("systemctl restart k3s"), 0)
+        self.assertEqual(code.count("systemctl restart k3s"), len(re.findall(r"timeout \d+ systemctl restart k3s", code)),
+                         "every restart is bounded")
+
+    def test_node_images_leaves_no_temporary_file_when_the_rename_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir, state, dropin_dir = self.fake_k3s_host(root, active=False)
+            (bin_dir / "mv").write_text("#!/bin/bash\nexit 1\n")
+            (bin_dir / "mv").chmod(0o755)
+
+            result = self.run_node_images_on_fake_k3s(bin_dir, dropin_dir)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(dropin_dir.iterdir()), [], "the temporary file does not stay in the kubelet's directory")
+
+    def test_node_images_parses(self):
+        subprocess.run(["bash", "-n", str(NODE_IMAGES)], check=True)
+
+    def test_install_lifts_the_limit_before_k3s_first_starts(self):
+        code = "\n".join(line for line in INSTALL.read_text().splitlines() if not line.lstrip().startswith("#"))
+
+        self.assertIn("node-images.sh", code)
+        self.assertLess(code.index("node-images.sh"), code.index("get.k3s.io"), "the kubelet reads it when it starts")
 
     def test_install_log_is_not_chowned(self):
         # root cannot append to a file another user owns in /tmp (fs.protected_regular): tee failed on it.
