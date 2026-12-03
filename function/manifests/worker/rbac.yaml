@@ -1,10 +1,12 @@
-# Only what the worker's commands use: read the nodes and the images their kubelets report, and run the pull pods in its
-# own namespace (function-runtime.sync, function.deploy); write a tenant's namespace and what isolates it (template 1), a
-# version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and read the Service, its
-# revisions and the CronJob (function.deploy, function.delete, function.suspend, function.resume, the reconciler); read
-# and mark the CronJobs' runs (the line of a run stopped at its timeout); list the pods of every function, to count the
-# instances alive each minute for billing (not a command: titan-ops features/ovc-function/design.md#function-billing). Tenant namespaces are made on the fly, so those rules are cluster-wide
-# (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
+# Only what the worker's commands use: read the nodes and the images their kubelets report, and run the pull pods
+# in its own namespace (function-runtime.sync, function.deploy); write a tenant's namespace and what isolates it
+# (template 1), a version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and
+# read the Service, its revisions and the CronJob (function.deploy, function.delete, function.suspend,
+# function.resume, the reconciler); read and mark the CronJobs' runs (the line of a run stopped at its timeout);
+# list the pods of every function, to count the instances alive each minute for billing, and the pods of the cron
+# runs' Jobs, to read how long each ended run ran (not a command: titan-ops
+# features/ovc-function/design.md#function-billing). Tenant namespaces are made on the fly, so those rules are
+# cluster-wide (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: function-worker, namespace: titan-function-system}
@@ -16,7 +18,9 @@ rules:
   - apiGroups: [""]
     resources: [nodes]
     verbs: [list]
-  # The count of the instances alive: every Running pod of a function, in every tenant namespace; read, never written here.
+  # The count of the instances alive (every Running pod of a function, in every tenant namespace, but
+  # not a pull pod or the pod of a cron run) and the time each cron run ran (the pods of the Jobs, of
+  # every phase); read, never written here.
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
