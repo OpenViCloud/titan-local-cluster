@@ -143,10 +143,10 @@ class RenderTest(unittest.TestCase):
             ("networking.k8s.io", "networkpolicies"): {"create", "patch"},
             ("", "secrets"): {"create", "patch", "deletecollection"},
             ("serving.knative.dev", "services"): {"get", "create", "patch", "delete"},
-            ("serving.knative.dev", "revisions"): {"get"},
+            ("serving.knative.dev", "revisions"): {"get", "patch"},
             ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
             ("batch", "jobs"): {"list", "patch"},
-        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace")
+        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a suspension's min-scale")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
