@@ -129,7 +129,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(container["envFrom"], [{"secretRef": {"name": "function-worker-secrets"}}])
         self.assertEqual(spec["serviceAccountName"], "function-worker")
 
-    def test_the_function_worker_writes_only_the_templates_objects_and_runs_pods_in_its_namespace_only(self):
+    def test_the_function_worker_writes_only_the_templates_objects_and_a_revisions_min_scale_and_runs_pods_in_its_namespace_only(self):
         roles = {o["metadata"]["name"]: o for o in self.worker if o["kind"] in ("ClusterRole", "Role")}
         cluster_wide = {(g, r): set(rule["verbs"]) for rule in roles["titan-function-worker"]["rules"]
                         for g in rule["apiGroups"] for r in rule["resources"]}

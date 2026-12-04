@@ -2,9 +2,10 @@
 # in its own namespace (function-runtime.sync, function.deploy); write a tenant's namespace and what isolates it
 # (template 1), a version's Secret, a function's Knative Service (template 2) and its CronJob (template 3), and
 # read the Service, its revisions and the CronJob (function.deploy, function.delete, function.suspend,
-# function.resume, the reconciler), and patch a revision's min-scale (function.suspend, function.resume); read and mark the CronJobs' runs (the line of a run stopped at its timeout);
-# list the pods of every function, to count the instances alive each minute for billing, and the pods of the cron
-# runs' Jobs, to read how long each ended run ran (not a command: titan-ops
+# function.resume, the reconciler), and patch a revision's min-scale (function.suspend, function.resume, and
+# function.deploy of a suspended tenant's function); read and mark the CronJobs' runs (the line of a run stopped at
+# its timeout); list the pods of every function, to count the instances alive each minute for billing, and the pods
+# of the cron runs' Jobs, to read how long each ended run ran (not a command: titan-ops
 # features/ovc-function/design.md#function-billing). Tenant namespaces are made on the fly, so those rules are
 # cluster-wide (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
 apiVersion: v1
@@ -43,8 +44,9 @@ rules:
   - apiGroups: [serving.knative.dev]
     resources: [services]
     verbs: [get, create, patch, delete]
-  # patch: a suspension scales the serving revision of a function that keeps instances (a min-scale) to zero, and a
-  # resume puts it back; the autoscaler follows the annotation of a running revision, so no new revision is made.
+  # patch: a suspension scales the serving revision of a function that keeps instances (a min-scale) to zero, a resume
+  # puts it back, and a deploy for a suspended tenant takes the new revision's instances off again; the autoscaler
+  # follows the annotation of a running revision, so no new revision is made.
   - apiGroups: [serving.knative.dev]
     resources: [revisions]
     verbs: [get, patch]
