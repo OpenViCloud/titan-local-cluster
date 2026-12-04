@@ -146,7 +146,7 @@ class RenderTest(unittest.TestCase):
             ("serving.knative.dev", "revisions"): {"get", "patch"},
             ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
             ("batch", "jobs"): {"list", "patch"},
-        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a suspension's min-scale")
+        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a min-scale: by a suspension or a resume, or by a deploy for a suspended tenant")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
