@@ -129,7 +129,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(container["envFrom"], [{"secretRef": {"name": "function-worker-secrets"}}])
         self.assertEqual(spec["serviceAccountName"], "function-worker")
 
-    def test_the_function_worker_writes_only_the_templates_objects_and_runs_pods_in_its_namespace_only(self):
+    def test_the_function_worker_writes_only_the_templates_objects_and_a_revisions_min_scale_and_runs_pods_in_its_namespace_only(self):
         roles = {o["metadata"]["name"]: o for o in self.worker if o["kind"] in ("ClusterRole", "Role")}
         cluster_wide = {(g, r): set(rule["verbs"]) for rule in roles["titan-function-worker"]["rules"]
                         for g in rule["apiGroups"] for r in rule["resources"]}
@@ -143,10 +143,10 @@ class RenderTest(unittest.TestCase):
             ("networking.k8s.io", "networkpolicies"): {"create", "patch"},
             ("", "secrets"): {"create", "patch", "deletecollection"},
             ("serving.knative.dev", "services"): {"get", "create", "patch", "delete"},
-            ("serving.knative.dev", "revisions"): {"get"},
+            ("serving.knative.dev", "revisions"): {"get", "patch"},
             ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
             ("batch", "jobs"): {"list", "patch"},
-        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace")
+        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a min-scale: by a suspension or a resume, or by a deploy for a suspended tenant")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
