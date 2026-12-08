@@ -763,6 +763,7 @@ esac
         for token in ("eyJhIjoiYWJj+/ZGVmIn0=", "eyJhIjoiYWJj+/ZGVmIn0==", "eyJhIjoiYWJjZGVm"):
             self.check_up_public_keeps(token)
         self.check_up_public_keeps("eyJhIjoiYWJjZGVm=", eol="\r\n")
+        self.check_up_public_keeps("eyJhIjoiYWJjZGVm=", eol="")   # the last line has no newline
 
     def check_up_public_keeps(self, token, eol="\n"):
         with tempfile.TemporaryDirectory() as work:

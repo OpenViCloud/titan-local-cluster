@@ -11,7 +11,8 @@
 #
 # --public also applies the Cloudflare Tunnel connector (manifests/public, namespace titan-function-public). Its token comes
 # on stdin as one TUNNEL_TOKEN=value line, never argv, never a file, and goes through a pipe into Secret
-# cloudflared-tunnel-token; a terminal on stdin is refused. Without the flag up.sh does not apply it (and does not remove one a run with the flag left).
+# cloudflared-tunnel-token; a terminal on stdin is refused. A run without the flag does not apply the connector,
+# and does not remove one that an earlier run with the flag applied.
 #
 # It talks to the function cluster's own kubeconfig only, never to the default one: that is titan-k3s's (Lima).
 # FN_KUBECONFIG, FN_KUBECTL, FN_SECRETS_ENV and HOST_MEMINFO stand in for /etc/rancher/k3s/k3s.yaml, kubectl,
