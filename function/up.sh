@@ -11,7 +11,7 @@
 #
 # --public also applies the Cloudflare Tunnel connector (manifests/public, namespace titan-function-public). Its token comes
 # on stdin as one TUNNEL_TOKEN=value line, never argv, never a file, and goes through a pipe into Secret
-# cloudflared-tunnel-token; a terminal on stdin is refused. Without the flag the cluster has no connector.
+# cloudflared-tunnel-token; a terminal on stdin is refused. Without the flag up.sh does not apply it (and does not remove one a run with the flag left).
 #
 # It talks to the function cluster's own kubeconfig only, never to the default one: that is titan-k3s's (Lima).
 # FN_KUBECONFIG, FN_KUBECTL, FN_SECRETS_ENV and HOST_MEMINFO stand in for /etc/rancher/k3s/k3s.yaml, kubectl,
@@ -40,8 +40,10 @@ echo "$mem"
 tunnel_token=""
 if [ "$public" = 1 ]; then
   [ -t 0 ] && { echo "ERROR: --public reads TUNNEL_TOKEN=<token> from stdin, not from a terminal." >&2; exit 1; }
-  while IFS='=' read -r key value || [ -n "$key" ]; do
-    [ "$key" = TUNNEL_TOKEN ] && tunnel_token=$value
+  # The whole line, then the prefix: `IFS== read key value` drops one trailing `=` of the value (base64 padding).
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in TUNNEL_TOKEN=*) tunnel_token=${line#TUNNEL_TOKEN=} ;; esac
   done
   [ -n "$tunnel_token" ] || { echo "ERROR: no TUNNEL_TOKEN on stdin." >&2; exit 1; }
 fi

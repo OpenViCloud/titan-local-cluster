@@ -1,8 +1,8 @@
 # Two connectors, so one rolling does not close the way in. A remotely managed tunnel: the token (Secret
 # cloudflared-tunnel-token, key token, written by up.sh --public through stdin) names the tunnel, and TUNNEL_TOKEN is
 # read from the environment, never from argv. IPv4 only to the edge: the NetworkPolicy opens 7844 over IPv4 only.
-# Both probes read /ready on :2000 (--metrics). A token cloudflared rejects leaves the pods not Ready (CrashLoopBackOff, measured
-# with a made-up token).
+# Both probes read /ready on :2000 (--metrics). A token cloudflared rejects leaves the pods not Ready (not Ready and the
+# container restarting, measured with a made-up token).
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: cloudflared, namespace: titan-function-public}

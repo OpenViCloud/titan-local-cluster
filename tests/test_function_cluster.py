@@ -758,8 +758,13 @@ esac
         self.assertNotIn("TUNNEL_TOKEN", calls)
 
     def test_up_public_reads_a_token_that_ends_in_equals_signs_whole(self):
-        # base64 padding: `IFS== read` must not eat it. The stub kubectl keeps what it was given on stdin.
-        token = "eyJhIjoiYWJj+/ZGVmIn0=="
+        # base64 padding, one sign or two: `IFS== read key value` drops a single trailing one. The stub kubectl keeps
+        # what it was given on stdin.
+        for token in ("eyJhIjoiYWJj+/ZGVmIn0=", "eyJhIjoiYWJj+/ZGVmIn0==", "eyJhIjoiYWJjZGVm"):
+            self.check_up_public_keeps(token)
+        self.check_up_public_keeps("eyJhIjoiYWJjZGVm=", eol="\r\n")
+
+    def check_up_public_keeps(self, token, eol="\n"):
         with tempfile.TemporaryDirectory() as work:
             kubeconfig = pathlib.Path(work, "kubeconfig")
             kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
@@ -772,11 +777,11 @@ esac
             stub.write_text(f"#!/bin/bash\ncase \"$*\" in *cloudflared-tunnel-token*) cat > {kept} ;; esac\nexit 0\n")
             stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
             result = subprocess.run(
-                ["bash", str(UP), "--public"], capture_output=True, text=True, cwd=work, input=f"TUNNEL_TOKEN={token}\n",
+                ["bash", str(UP), "--public"], capture_output=True, text=True, cwd=work, input=f"TUNNEL_TOKEN={token}{eol}",
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": work, "FN_KUBECTL": "kubectl", "FN_KUBECONFIG": str(kubeconfig),
                      "HOST_MEMINFO": self.meminfo(work, 8000000), "FN_SECRETS_ENV": str(secrets)})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(kept.read_text(), f"token={token}\n")
+            self.assertEqual(kept.read_bytes(), f"token={token}\n".encode())
 
     def test_up_public_without_a_token_on_stdin_or_with_an_unknown_option_applies_nothing(self):
         with tempfile.TemporaryDirectory() as work:
