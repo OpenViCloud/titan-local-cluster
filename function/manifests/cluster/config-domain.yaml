@@ -1,4 +1,5 @@
-# fn<26>.fn.localhost: the URL shape of the design (fn<26>.fn.<domain>), on the dev machine's own name.
+# fn<26>.fn.localhost: the dev machine's own name. A public domain replaces it where the function URLs are public (titan-ops
+# features/ovc-function/design.md#function-url): fn<26>.<domain>, one label under the domain.
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: config-domain, namespace: knative-serving}
