@@ -1,6 +1,6 @@
 # The connector may reach Kourier, the cluster's DNS and the Cloudflare edge, and nothing else; nothing may reach it.
 # The tunnel's target is set at Cloudflare, outside this cluster, so what the connector may reach is decided here and
-# not there. The edge's addresses are not fixed: the rule is the port (7844, TCP for http2 and UDP for quic) over every
+# not there. The edge's addresses are not fixed: the rule is the port (7844, TCP and UDP) over every
 # IPv4 address that is not a private one. Kourier is the gateway pod's own port (the Service's 80 is 8080 on the pod).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
