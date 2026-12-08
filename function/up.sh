@@ -7,11 +7,24 @@
 # measured before the log store, whose objects were not compared).
 #
 #   bash function/up.sh
+#   printf 'TUNNEL_TOKEN=%s\n' "$token" | bash function/up.sh --public
+#
+# --public also applies the Cloudflare Tunnel connector (manifests/public, namespace titan-function-public). Its token comes
+# on stdin as one TUNNEL_TOKEN=value line, never argv, never a file, and goes through a pipe into Secret
+# cloudflared-tunnel-token; a terminal on stdin is refused. Without the flag the cluster has no connector.
 #
 # It talks to the function cluster's own kubeconfig only, never to the default one: that is titan-k3s's (Lima).
 # FN_KUBECONFIG, FN_KUBECTL, FN_SECRETS_ENV and HOST_MEMINFO stand in for /etc/rancher/k3s/k3s.yaml, kubectl,
 # ~/.config/titan-local-cluster/secrets.env and /proc/meminfo (tests/test_function_cluster.py).
 set -euo pipefail
+
+public=0
+for arg in "$@"; do
+  case "$arg" in
+    --public) public=1 ;;
+    *) echo "ERROR: unknown option $arg (usage: bash function/up.sh [--public])" >&2; exit 1 ;;
+  esac
+done
 
 here=$(cd "$(dirname "$0")" && pwd)
 kubeconfig=${FN_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}
@@ -24,6 +37,14 @@ grep -Eq "server:[[:space:]]*['\"]?https://127\.0\.0\.1:6444" "$kubeconfig" || {
   echo "ERROR: $kubeconfig does not point at the function cluster (https://127.0.0.1:6444): refusing to apply to another cluster." >&2; exit 1; }
 mem=$(bash "$here/../lima/scripts/host-memory.sh" 2>&1) || { echo "$mem" >&2; echo "ERROR: too little memory on the host to grow the function cluster (docs/topology.md#host-memory)." >&2; exit 1; }
 echo "$mem"
+tunnel_token=""
+if [ "$public" = 1 ]; then
+  [ -t 0 ] && { echo "ERROR: --public reads TUNNEL_TOKEN=<token> from stdin, not from a terminal." >&2; exit 1; }
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    [ "$key" = TUNNEL_TOKEN ] && tunnel_token=$value
+  done
+  [ -n "$tunnel_token" ] || { echo "ERROR: no TUNNEL_TOKEN on stdin." >&2; exit 1; }
+fi
 token=""
 logs_password=""
 if [ -r "$secrets_env" ]; then
@@ -58,4 +79,13 @@ printf 'CP_INTERNAL_TOKEN=%s\nVICTORIALOGS_USERNAME=titan\nVICTORIALOGS_PASSWORD
   "${kc[@]}" apply --server-side --force-conflicts -f -
 unset token logs_password
 "${kc[@]}" -n titan-function-system rollout status deploy/function-worker --timeout=300s
+if [ "$public" = 1 ]; then
+  "${kc[@]}" apply --server-side --force-conflicts -k "$here/manifests/public"
+  printf 'token=%s\n' "$tunnel_token" |
+    "${kc[@]}" -n titan-function-public create secret generic cloudflared-tunnel-token --from-env-file=/dev/stdin \
+      --dry-run=client -o json |
+    "${kc[@]}" apply --server-side --force-conflicts -f -
+  unset tunnel_token
+  "${kc[@]}" -n titan-function-public rollout status deploy/cloudflared --timeout=300s
+fi
 echo "Function cluster up (kubectl --kubeconfig $kubeconfig). Check it: bash function/verify.sh"

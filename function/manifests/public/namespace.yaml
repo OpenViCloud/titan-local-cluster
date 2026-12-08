@@ -1,0 +1,5 @@
+# Apart from titan-function-system: the connector holds a credential that opens a hostname on the Internet and has no
+# business in the namespace of the worker, which holds the control plane's token.
+apiVersion: v1
+kind: Namespace
+metadata: {name: titan-function-public}

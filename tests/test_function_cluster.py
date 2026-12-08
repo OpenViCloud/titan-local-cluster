@@ -27,6 +27,7 @@ CLUSTER = FUNCTION / "manifests" / "cluster"
 WORKER = FUNCTION / "manifests" / "worker"
 CRDS = FUNCTION / "manifests" / "crds"
 LOGS = FUNCTION / "manifests" / "logs"
+PUBLIC = FUNCTION / "manifests" / "public"
 PINS = FUNCTION / "manifests" / "pins.txt"
 INSTALL = FUNCTION / "host" / "install.sh"
 NODE_IMAGES = FUNCTION / "host" / "node-images.sh"
@@ -76,6 +77,7 @@ class RenderTest(unittest.TestCase):
         cls.crds = render(CRDS)
         cls.worker = render(WORKER)
         cls.logs = render(LOGS)
+        cls.public = render(PUBLIC)
 
     def test_kata_fc_runtimeclass_is_ours(self):
         rc = [o for o in self.cluster if o["kind"] == "RuntimeClass" and o["metadata"]["name"] == "kata-fc"]
@@ -97,7 +99,7 @@ class RenderTest(unittest.TestCase):
 
     def test_no_image_floats(self):
         seen = 0
-        for obj in self.cluster + self.crds + self.worker + self.logs:
+        for obj in self.cluster + self.crds + self.worker + self.logs + self.public:
             for image in images_of(obj):
                 seen += 1
                 self.assertIn("@sha256:", image, f"{obj['kind']}/{obj['metadata']['name']}: {image}")
@@ -200,6 +202,54 @@ class RenderTest(unittest.TestCase):
                  for g in rule["apiGroups"] for r in rule["resources"]}
         self.assertEqual(rules, {("", "pods"): {"get", "list", "watch"}, ("", "namespaces"): {"get", "list", "watch"},
                                  ("", "nodes"): {"get", "list", "watch"}}, "Vector reads, never writes")
+
+    def test_the_connector_is_two_pods_in_a_namespace_of_its_own_and_takes_its_token_from_a_secret_the_repo_does_not_hold(self):
+        kinds = {o["kind"] for o in self.public}
+        self.assertEqual(kinds, {"Namespace", "Deployment", "NetworkPolicy"}, "a Secret here would put the token in git")
+        namespaces = {o["metadata"]["name"] for o in self.public if o["kind"] == "Namespace"}
+        self.assertEqual(namespaces, {"titan-function-public"}, "not titan-function-system: that one holds the control plane's token")
+        deploy = [o for o in self.public if o["kind"] == "Deployment"][0]
+        self.assertEqual(deploy["metadata"]["namespace"], "titan-function-public")
+        self.assertEqual(deploy["spec"]["replicas"], 2, "one rolling must not close the way in")
+        spec = deploy["spec"]["template"]["spec"]
+        self.assertFalse(spec["automountServiceAccountToken"])
+        container = spec["containers"][0]
+        self.assertEqual(container["env"], [{"name": "TUNNEL_TOKEN",
+                                             "valueFrom": {"secretKeyRef": {"name": "cloudflared-tunnel-token", "key": "token"}}}])
+        self.assertNotIn("--token", container["args"], "the token is in the environment, not in argv (`ps` and the pod spec show argv)")
+        self.assertIn("--no-autoupdate", container["args"])
+        self.assertEqual(container["args"][container["args"].index("--edge-ip-version") + 1], "4",
+                         "the NetworkPolicy opens 7844 over IPv4 only")
+        self.assertEqual(container["readinessProbe"]["httpGet"]["port"], 2000)
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})
+
+    def test_the_connector_may_reach_kourier_the_dns_and_the_edge_and_nothing_reaches_it(self):
+        policy = [o for o in self.public if o["kind"] == "NetworkPolicy"]
+        self.assertEqual(len(policy), 1)
+        spec = policy[0]["spec"]
+        self.assertEqual(spec["podSelector"], {"matchLabels": {"app": "cloudflared"}})
+        self.assertEqual(sorted(spec["policyTypes"]), ["Egress", "Ingress"])
+        self.assertEqual(spec["ingress"], [], "no rule means no ingress: a policy type with no rules denies it")
+        for rule in spec["egress"]:
+            self.assertTrue(rule.get("ports"), "an egress rule with no ports opens every port")
+        by_target = {}
+        for rule in spec["egress"]:
+            to, = rule["to"]
+            ports = sorted((p["protocol"], p["port"]) for p in rule["ports"])
+            by_target["edge" if "ipBlock" in to else to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]] = (to, ports)
+        self.assertEqual(set(by_target), {"kube-system", "kourier-system", "edge"})
+        self.assertEqual(by_target["kube-system"][1], [("TCP", 53), ("UDP", 53)])
+        self.assertEqual(by_target["edge"][1], [("TCP", 7844), ("UDP", 7844)])
+        self.assertEqual(by_target["edge"][0]["ipBlock"]["cidr"], "0.0.0.0/0", "IPv4 only, like --edge-ip-version 4")
+        self.assertEqual(set(by_target["edge"][0]["ipBlock"]["except"]),
+                         {"10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"},
+                         "the cluster's pods and services (10/8 here, 100.96.0.0/15 on prd), the nodes and the metadata address")
+        kourier = [o for o in self.cluster if o["kind"] == "Service" and o["metadata"]["name"] == "kourier"][0]["spec"]
+        http_port = [p for p in kourier["ports"] if p["port"] == 80][0]["targetPort"]
+        to, ports = by_target["kourier-system"]
+        self.assertEqual(ports, [("TCP", http_port)], "the rule names the pod's port, the Service's 80 is not it")
+        self.assertEqual(to["podSelector"]["matchLabels"], kourier["selector"])
 
     def test_registry_is_ours_and_local(self):
         deploy = [o for o in self.cluster if o["kind"] == "Deployment" and o["metadata"]["name"] == "registry"]
@@ -584,7 +634,7 @@ esac
         self.assertTrue({6444, 10350, 5100, 9428} <= ports, ports)
         self.assertFalse(ports & LIMA_PORTS, ports & LIMA_PORTS)
 
-    def run_script(self, script, env, stub_kubectl=False, args=()):
+    def run_script(self, script, env, stub_kubectl=False, args=(), stdin=None):
         with tempfile.TemporaryDirectory() as work:
             full = {"PATH": os.environ["PATH"], "HOME": work, **env}
             if stub_kubectl:
@@ -596,7 +646,8 @@ esac
                 stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
                 full["PATH"] = f"{bin_dir}:{full['PATH']}"
                 full["FN_KUBECTL"] = "kubectl"
-            result = subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=full, cwd=work)
+            result = subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=full, cwd=work,
+                                    input=stdin)
             written = pathlib.Path(work, "calls").read_text() if pathlib.Path(work, "calls").exists() else ""
             return result, written
 
@@ -684,6 +735,77 @@ esac
         self.assertIn("function-worker-secrets --from-env-file=/dev/stdin", calls)
         for line in calls.splitlines():
             self.assertIn(str(kubeconfig), line, "every call names the function cluster's kubeconfig, never the default")
+
+    def test_up_public_applies_the_connector_after_the_worker_and_its_token_goes_through_stdin(self):
+        token = "eyJhIjoiYWJjIiwidCI6IjEifQ=="
+        with tempfile.TemporaryDirectory() as work:
+            kubeconfig = pathlib.Path(work, "kubeconfig")
+            kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
+            secrets = pathlib.Path(work, "secrets.env")
+            secrets.write_text("INTERNAL_TOKEN=tok-9f3a\nFUNCTION_LOGS_PASSWORD=logs-7c1e\n")
+            result, calls = self.run_script(UP, {"FN_KUBECONFIG": str(kubeconfig), "HOST_MEMINFO": self.meminfo(work, 8000000),
+                                                 "FN_SECRETS_ENV": str(secrets)}, stub_kubectl=True, args=("--public",),
+                                            stdin=f"TUNNEL_TOKEN={token}\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        applies = [line for line in calls.splitlines() if " apply " in f" {line} "]
+        self.assertEqual(len(applies), 8, calls)
+        self.assertIn("manifests/worker", applies[4])
+        self.assertIn("manifests/public", applies[6])
+        self.assertTrue(applies[7].endswith("-f -"), "the connector's Secret is applied from stdin")
+        self.assertIn("-n titan-function-public create secret generic cloudflared-tunnel-token --from-env-file=/dev/stdin", calls)
+        self.assertIn("-n titan-function-public rollout status deploy/cloudflared", calls)
+        self.assertNotIn(token, calls + result.stdout + result.stderr, "the tunnel's token never reaches argv or the output")
+        self.assertNotIn("TUNNEL_TOKEN", calls)
+
+    def test_up_public_reads_a_token_that_ends_in_equals_signs_whole(self):
+        # base64 padding: `IFS== read` must not eat it. The stub kubectl keeps what it was given on stdin.
+        token = "eyJhIjoiYWJj+/ZGVmIn0=="
+        with tempfile.TemporaryDirectory() as work:
+            kubeconfig = pathlib.Path(work, "kubeconfig")
+            kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
+            secrets = pathlib.Path(work, "secrets.env")
+            secrets.write_text("INTERNAL_TOKEN=tok-9f3a\nFUNCTION_LOGS_PASSWORD=logs-7c1e\n")
+            bin_dir = pathlib.Path(work, "bin")
+            bin_dir.mkdir()
+            kept = pathlib.Path(work, "stdin-of-create")
+            stub = bin_dir / "kubectl"
+            stub.write_text(f"#!/bin/bash\ncase \"$*\" in *cloudflared-tunnel-token*) cat > {kept} ;; esac\nexit 0\n")
+            stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+            result = subprocess.run(
+                ["bash", str(UP), "--public"], capture_output=True, text=True, cwd=work, input=f"TUNNEL_TOKEN={token}\n",
+                env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": work, "FN_KUBECTL": "kubectl", "FN_KUBECONFIG": str(kubeconfig),
+                     "HOST_MEMINFO": self.meminfo(work, 8000000), "FN_SECRETS_ENV": str(secrets)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(kept.read_text(), f"token={token}\n")
+
+    def test_up_public_without_a_token_on_stdin_or_with_an_unknown_option_applies_nothing(self):
+        with tempfile.TemporaryDirectory() as work:
+            kubeconfig = pathlib.Path(work, "kubeconfig")
+            kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
+            secrets = pathlib.Path(work, "secrets.env")
+            secrets.write_text("INTERNAL_TOKEN=tok-9f3a\nFUNCTION_LOGS_PASSWORD=logs-7c1e\n")
+            env = {"FN_KUBECONFIG": str(kubeconfig), "HOST_MEMINFO": self.meminfo(work, 8000000), "FN_SECRETS_ENV": str(secrets)}
+            empty, empty_calls = self.run_script(UP, env, stub_kubectl=True, args=("--public",), stdin="")
+            other, other_calls = self.run_script(UP, env, stub_kubectl=True, args=("--public",), stdin="INTERNAL_TOKEN=x\n")
+            unknown, unknown_calls = self.run_script(UP, env, stub_kubectl=True, args=("--publik",), stdin="")
+        for result, calls in ((empty, empty_calls), (other, other_calls), (unknown, unknown_calls)):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("apply", calls, "nothing is applied before the token is known")
+        self.assertIn("TUNNEL_TOKEN", empty.stderr)
+        self.assertIn("TUNNEL_TOKEN", other.stderr)
+        self.assertIn("--publik", unknown.stderr)
+
+    def test_up_without_public_leaves_the_connector_out(self):
+        with tempfile.TemporaryDirectory() as work:
+            kubeconfig = pathlib.Path(work, "kubeconfig")
+            kubeconfig.write_text("apiVersion: v1\nclusters:\n- cluster: {server: 'https://127.0.0.1:6444'}\n  name: x\n")
+            secrets = pathlib.Path(work, "secrets.env")
+            secrets.write_text("INTERNAL_TOKEN=tok-9f3a\nFUNCTION_LOGS_PASSWORD=logs-7c1e\n")
+            result, calls = self.run_script(UP, {"FN_KUBECONFIG": str(kubeconfig), "HOST_MEMINFO": self.meminfo(work, 8000000),
+                                                 "FN_SECRETS_ENV": str(secrets)}, stub_kubectl=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("titan-function-public", calls)
+        self.assertNotIn("manifests/public", calls)
 
     def test_up_without_the_internal_token_applies_nothing(self):
         with tempfile.TemporaryDirectory() as work:
