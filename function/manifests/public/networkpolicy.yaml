@@ -1,0 +1,30 @@
+# The connector may reach Kourier, the cluster's DNS and the Cloudflare edge, and nothing else; nothing may reach it.
+# The tunnel's target is set at Cloudflare, outside this cluster, so what the connector may reach is decided here and
+# not there. The edge's addresses are not fixed: the rule is the port (7844, TCP and UDP) over every
+# IPv4 address that is not a private one. Kourier is the gateway pod's own port (the Service's 80 is 8080 on the pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: cloudflared, namespace: titan-function-public}
+spec:
+  podSelector: {matchLabels: {app: cloudflared}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kourier-system}}
+          podSelector: {matchLabels: {app: 3scale-kourier-gateway}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - {protocol: TCP, port: 7844}
+        - {protocol: UDP, port: 7844}

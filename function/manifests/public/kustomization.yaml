@@ -1,0 +1,11 @@
+# The way in from the Internet (titan-ops features/ovc-function/design.md#function-url): a Cloudflare Tunnel connector, in
+# its own namespace, that hands every request it receives to Kourier, which routes it by Host to the function. Applied only
+# by `up.sh --public`, with the tunnel's token on stdin: a run without the flag applies neither. The
+# tunnel's hostname and its target (`http://kourier.kourier-system.svc.cluster.local`) are the tunnel's remote
+# configuration, Terraform in titan-ops; the NetworkPolicy here is what keeps the connector to Kourier whatever that says.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - cloudflared.yaml
+  - networkpolicy.yaml

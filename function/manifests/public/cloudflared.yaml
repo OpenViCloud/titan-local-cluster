@@ -1,0 +1,39 @@
+# Two connectors, so one rolling does not close the way in. A remotely managed tunnel: the token (Secret
+# cloudflared-tunnel-token, key token, written by up.sh --public through stdin) names the tunnel, and TUNNEL_TOKEN is
+# read from the environment, never from argv. IPv4 only to the edge: the NetworkPolicy opens 7844 over IPv4 only.
+# Both probes read /ready on :2000 (--metrics). A token cloudflared rejects leaves the pods not Ready (measured with a made-up token:
+# `Provided Tunnel token is not valid`).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cloudflared, namespace: titan-function-public}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: cloudflared}}
+  template:
+    metadata: {labels: {app: cloudflared}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.9.3@sha256:072c067d25ccbe61d46e18f0d0723255f2bb5304f7317caa95b27031520ff92c
+          args: [tunnel, --no-autoupdate, --edge-ip-version, "4", --metrics, "0.0.0.0:2000", run]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom: {secretKeyRef: {name: cloudflared-tunnel-token, key: token}}
+          readinessProbe:
+            httpGet: {path: /ready, port: 2000}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /ready, port: 2000}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
