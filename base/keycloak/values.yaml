@@ -52,7 +52,7 @@ extraEnv: |
 # Restarts Keycloak when the login theme changes: production mode caches themes
 # (titan-ops architecture/platform-infra.md#keycloak-theme). Value: python3 scripts/keycloak-theme.py --print
 podAnnotations:
-  checksum/openvicloud-theme: "7fdd5cdf824b0e87e1f62df1217108dbf8f2c898206ec295019897150e3924a9"
+  checksum/openvicloud-theme: "d72e1bacc11d0ae063bdc389e4d49edd4286941b93fe77038add6c1ab040e14a"
 
 extraVolumes: |
   - name: theme-openvicloud
