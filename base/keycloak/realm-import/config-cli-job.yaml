@@ -69,7 +69,8 @@ spec:
             - name: IMPORT_FILES_LOCATIONS
               value: "/config-user-profile/titan-user-profile.json,/config/titan.json"
             # Var substitution: $(env:ADMIN_TEST_PASSWORD) in titan.json resolves from the
-            # admin-test-credentials secret (terraform 2-secrets) — password stays out of git.
+            # admin-test-credentials secret: on prd, titan-ops' terraform/oci-prd/2-secret writes it;
+            # on dev, lima/scripts/bootstrap-secrets.sh does. The prd password stays out of git.
             - name: IMPORT_VARSUBSTITUTION_ENABLED
               value: "true"
             - name: ADMIN_TEST_PASSWORD
@@ -90,8 +91,8 @@ spec:
             # Sourced from the social-login-credentials secret: on prd, titan-ops'
             # terraform/oci-prd/2-secret writes it from prd's OCI vault (titan-ops
             # architecture/keycloak.md#social-login-broker); on dev, lima/scripts/bootstrap-secrets.sh
-            # writes placeholder values. Values are human-owned (Tôn Chủ registers the OAuth app);
-            # never in git.
+            # writes placeholder values. Prd's values are human-owned (Tôn Chủ registers the OAuth
+            # app); never in git.
             - name: GITHUB_CLIENT_ID
               valueFrom:
                 secretKeyRef:
