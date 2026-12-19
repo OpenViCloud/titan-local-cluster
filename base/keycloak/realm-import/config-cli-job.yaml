@@ -87,9 +87,11 @@ spec:
                   key: password
             # US-SL-01: GitHub OAuth broker credentials. $(env:...) in titan.json's
             # identityProviders block resolves from these — same mechanism as ADMIN_TEST_PASSWORD.
-            # Sourced from the social-login-credentials secret (terraform 2-secrets, CUTOVER),
-            # which reads Infisical /tf-ws2. Values are human-owned in the vault (Tôn Chủ registers
-            # the OAuth app); never in git.
+            # Sourced from the social-login-credentials secret: on prd, titan-ops'
+            # terraform/oci-prd/2-secret writes it from prd's OCI vault (titan-ops
+            # architecture/keycloak.md#social-login-broker); on dev, lima/scripts/bootstrap-secrets.sh
+            # writes placeholder values. Values are human-owned (Tôn Chủ registers the OAuth app);
+            # never in git.
             - name: GITHUB_CLIENT_ID
               valueFrom:
                 secretKeyRef:
