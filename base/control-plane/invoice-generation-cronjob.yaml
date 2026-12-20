@@ -6,18 +6,23 @@ spec:
   # 02:00 UTC on the 1st of every month — the prior calendar month is fully closed by then, and
   # UsageRecord buckets are UTC, so "previous month" is unambiguous. Generation is idempotent
   # (unique index on tenant+period), so a re-fire never double-bills.
+  # The limits of the background jobs (titan-ops architecture/background-jobs.md#background-jobs): a curl that hangs ends
+  # at --max-time, its Job at activeDeadlineSeconds, and no ttlSecondsAfterFinished, so the last failed Job stays readable
+  # with kubectl get jobs. Unlike them, a missed run is not dropped after 120 s: a monthly run dropped is a month with no
+  # invoices. It may start up to 27 days late, still inside the month, whose previous month is the one it invoices.
   schedule: "0 2 1 * *"
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 2332800
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 2
-      ttlSecondsAfterFinished: 3600
+      activeDeadlineSeconds: 600
       template:
         spec:
-          restartPolicy: OnFailure
+          restartPolicy: Never
           priorityClassName: titan-platform
           containers:
             - name: trigger
@@ -34,7 +39,7 @@ spec:
                 - sh
                 - -c
                 - >
-                  curl --fail-with-body -sS -X POST
+                  curl --fail-with-body -sS --max-time 540 -X POST
                   http://control-plane/internal/billing/invoices/run
                   -H "X-Internal-Token: $INTERNAL_TOKEN"
                   -H "Content-Type: application/json"

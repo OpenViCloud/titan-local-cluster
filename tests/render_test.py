@@ -867,6 +867,22 @@ class ScheduledJobs(unittest.TestCase):
             max_time = int(command.split("--max-time ")[1].split()[0])
             self.assertLess(max_time, deadline, name)
 
+    def test_the_invoice_run_never_hangs_a_failed_one_stays_and_a_missed_one_runs_late_in_its_month(self):
+        for root in (BASE, GITOPS):
+            cronjob = next(o for o in render("control-plane", root)
+                           if o["kind"] == "CronJob" and o["metadata"]["name"] == "control-plane-invoice-generation")
+            spec = cronjob["spec"]
+            pod, command = self.job_of(cronjob)
+            self.assertEqual(spec["concurrencyPolicy"], "Forbid", root)
+            self.assertNotIn("ttlSecondsAfterFinished", spec["jobTemplate"]["spec"], root)
+            self.assertEqual(pod["restartPolicy"], "Never", root)
+            deadline = spec["jobTemplate"]["spec"]["activeDeadlineSeconds"]
+            self.assertIn("--fail-with-body", command, root)
+            self.assertLess(int(command.split("--max-time ")[1].split()[0]), deadline, root)
+            # Runs on the 1st; a start on the 28th at the latest still invoices the previous month.
+            self.assertLessEqual(spec["startingDeadlineSeconds"], 27 * 24 * 3600, root)
+            self.assertGreater(spec["startingDeadlineSeconds"], 24 * 3600, root)
+
     def test_the_trigger_pods_are_platform_with_a_memory_ceiling_and_no_cpu_limit(self):
         objects = render("control-plane")
         cronjobs = [o for o in objects if o["kind"] == "CronJob"]
