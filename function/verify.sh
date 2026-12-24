@@ -3,11 +3,12 @@
 # PASS or FAIL, exit 1 if any FAIL. No sudo. It copies `library/python:3.12-slim` from Docker Hub (anonymous, rate-limited) into
 # the cluster registry as `runtime/python`, composes `fn/sample/hello` there and runs it. It leaves the namespace `fn-sample`
 # (a function and its image) behind so a second run is fast; delete it with `kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml delete ns fn-sample`.
+# The namespace `t-verify` of the log store's third check is deleted at its end.
 #
 #   bash function/verify.sh
 #
 # FN_KUBECONFIG as in up.sh. TITAN_KUBECONFIG (titan-k3s's) adds one INFO line, the restart count of dev's containers, to compare
-# between two runs; it is not a check. The log store's second check reads FUNCTION_LOGS_PASSWORD of the local cluster's secrets.env
+# between two runs; it is not a check. The log store's second and third checks read FUNCTION_LOGS_PASSWORD of the local cluster's secrets.env
 # (FN_SECRETS_ENV stands in for ~/.config/titan-local-cluster/secrets.env), so run it as the user that owns that file.
 set -uo pipefail
 

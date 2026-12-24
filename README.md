@@ -145,7 +145,7 @@ python3 tests/test_lima_files.py      # ruby
 python3 tests/test_vm_size.py         # ruby
 python3 tests/test_vm_provision.py    # ruby
 python3 tests/test_pull_images.py
-python3 tests/test_function_cluster.py   # kubectl, ruby and network (Knative's release manifests)
+python3 tests/test_function_cluster.py   # kubectl, ruby and network (Knative's release manifests); skips on macOS, as the function cluster is Ubuntu only
 python3 tests/test_keycloak_theme.py && python3 scripts/keycloak-theme.py --check
 bash tests/sweeper_test.sh            # network and gh signed in (titan-ops's template on GitHub)
 bash lima/tests/incus-log-sweeper_test.sh
