@@ -413,9 +413,10 @@ spec:
                 limits:
                   memory: 64Mi
 ---
-# Every hour: a customer's hostname on a function that has never been Active, added 7 days ago or more, is deleted as the
-# customer would delete it (titan-ops features/ovc-function/design.md#function-custom-domain). Where the control plane has
-# no function cluster, no hostname is added, so there is nothing to delete.
+# Every hour: a hostname a customer added to a function, never Active, added 7 days ago or more and with no add or
+# delete waiting on it, is deleted as the customer would delete it
+# (titan-ops features/ovc-function/design.md#function-custom-domain). Where the control plane has no function cluster,
+# no hostname is added, so there is nothing to delete.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
