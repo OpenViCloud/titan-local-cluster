@@ -834,7 +834,7 @@ class ScheduledJobs(unittest.TestCase):
 
     JOBS = {"meter", "backup-schedule", "backup-status", "template-sync-never-asked", "idempotency-cleanup",
             "provider-command-retention", "vm-metric-retention", "usage-record-retention", "wallet-sweep",
-            "default-network-backfill", "function-code-cleanup"}
+            "default-network-backfill", "function-code-cleanup", "function-hostname-expiry"}
 
     @staticmethod
     def job_of(cronjob):
