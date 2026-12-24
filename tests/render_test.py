@@ -332,6 +332,14 @@ class PodPriority(unittest.TestCase):
             self.assertIn("memory", limits)
             self.assertNotIn("cpu", limits)
 
+    def test_the_control_planes_hook_jobs_have_a_memory_ceiling_and_no_cpu_limit(self):
+        objects = render("control-plane")
+        for name in ["control-plane-migrate", "control-plane-deploy-hook-logs", "control-plane-ipv6-route-seed"]:
+            for c in first(objects, "Job", name)["spec"]["template"]["spec"]["containers"]:
+                self.assertIn("memory", c["resources"]["limits"], name)
+                self.assertNotIn("cpu", c["resources"]["limits"], name)
+                self.assertIn("cpu", c["resources"]["requests"], name)
+
     def test_the_runner_asks_little_has_no_limit_and_the_lowest_priority(self):
         for cronjob in ["titan-regression", "titan-regression-b"]:
             for root in [BASE, GITOPS]:
