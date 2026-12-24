@@ -7,8 +7,9 @@
 # its timeout); list the pods of every function, to count the instances alive each minute for billing, and the pods
 # of the cron runs' Jobs, to read how long each ended run ran (not a command: titan-ops
 # features/ovc-function/design.md#function-billing); write, read and delete a custom hostname's claim and mapping
-# (function.hostname-create, function.hostname-delete, function.delete, the reconciler). Tenant namespaces are made on the fly, so those rules are
-# cluster-wide (titan-ops features/ovc-function/design.md#k8s-templates). Each new command adds its own rule here.
+# (function.hostname-create, function.hostname-delete, function.delete, the reconciler). Tenant namespaces are made on
+# the fly, so those rules are cluster-wide (titan-ops features/ovc-function/design.md#k8s-templates). Each new command
+# adds its own rule here.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: function-worker, namespace: titan-function-system}
