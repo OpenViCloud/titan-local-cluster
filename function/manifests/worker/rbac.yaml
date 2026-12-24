@@ -50,6 +50,15 @@ rules:
   - apiGroups: [serving.knative.dev]
     resources: [revisions]
     verbs: [get, patch]
+  # A customer's own hostname: the claim that gives the name to the tenant's namespace (cluster-scoped) and the mapping
+  # that routes it to the function's Service, applied by an add, deleted by a delete; get: the reconciler reads them, and
+  # an add refuses a name claimed for another namespace (titan-ops features/ovc-function/design.md#function-custom-domain).
+  - apiGroups: [serving.knative.dev]
+    resources: [domainmappings]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [networking.internal.knative.dev]
+    resources: [clusterdomainclaims]
+    verbs: [get, create, patch, delete]
   # A version with a schedule applies the function's CronJob, one without deletes it, and so does function.delete; the
   # garbage collector removes its Jobs and their pods. get: a suspension and the reconciler read it.
   - apiGroups: [batch]

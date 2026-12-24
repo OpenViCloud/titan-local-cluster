@@ -100,6 +100,40 @@ if [ -n "$logs_password" ] && [ "$(printf 'user = "titan:%s"\n' "$logs_password"
 else
   fail "log store answers its user (200): the store, or FUNCTION_LOGS_PASSWORD of $secrets_env"
 fi
+# A line a function prints reaches the store, through Vector, as its function's stream: a pod in a namespace shaped as a
+# tenant's (t-verify, never a tenant's: those are t- and 32 hex) with a function's labels prints a nonce, read back by its
+# function id. A store that answers but receives nothing (Vector sending a wrong user) fails here.
+LOGNS=t-verify
+nonce="verify-$(date +%s)-$$"
+"${kc[@]}" -n "$LOGNS" delete pod print --ignore-not-found >/dev/null 2>&1
+"${kc[@]}" apply -f - >/dev/null <<Y
+apiVersion: v1
+kind: Namespace
+metadata: {name: $LOGNS}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: print
+  namespace: $LOGNS
+  labels: {titan/tenant-id: verify, titan/function-id: $nonce}
+spec:
+  restartPolicy: Never
+  containers:
+  - name: function
+    image: localhost:5100/runtime/python:3.12-slim
+    command: ["python3", "-c", "print('$nonce')"]
+Y
+found=""
+if [ -n "$logs_password" ] && "${kc[@]}" -n "$LOGNS" wait pod/print --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s >/dev/null 2>&1; then
+  for _ in $(seq 1 30); do
+    found=$(printf 'user = "titan:%s"\n' "$logs_password" | curl -s -K - -G "$LOGS/select/logsql/query" --data-urlencode "query=titan_function_id:\"$nonce\"")
+    case "$found" in *"\"_msg\":\"$nonce\""*'"titan_tenant_id":"verify"'*|*'"titan_tenant_id":"verify"'*"\"_msg\":\"$nonce\""*) break ;; esac
+    found=""; sleep 2
+  done
+fi
+[ -n "$found" ] && pass "a line a function prints is in the store, as its function's stream" || fail "a line a function prints is in the store: Vector, its user, or the pod print in $LOGNS"
+"${kc[@]}" delete ns "$LOGNS" --timeout=120s >/dev/null 2>&1   # waited: a second run would meet it Terminating
 unset logs_password
 
 if [ -n "${TITAN_KUBECONFIG:-}" ]; then
