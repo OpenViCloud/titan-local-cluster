@@ -332,6 +332,16 @@ class PodPriority(unittest.TestCase):
             self.assertIn("memory", limits)
             self.assertNotIn("cpu", limits)
 
+    def test_every_job_of_the_control_plane_has_a_memory_ceiling_and_no_cpu_limit(self):
+        jobs = [o for o in render("control-plane") if o["kind"] == "Job"]
+        self.assertGreaterEqual(len(jobs), 4)
+        for job in jobs:
+            name = job["metadata"]["name"]
+            for c in job["spec"]["template"]["spec"]["containers"]:
+                self.assertIn("memory", c["resources"]["limits"], name)
+                self.assertNotIn("cpu", c["resources"]["limits"], name)
+                self.assertIn("cpu", c["resources"]["requests"], name)
+
     def test_the_runner_asks_little_has_no_limit_and_the_lowest_priority(self):
         for cronjob in ["titan-regression", "titan-regression-b"]:
             for root in [BASE, GITOPS]:
@@ -834,7 +844,7 @@ class ScheduledJobs(unittest.TestCase):
 
     JOBS = {"meter", "backup-schedule", "backup-status", "template-sync-never-asked", "idempotency-cleanup",
             "provider-command-retention", "vm-metric-retention", "usage-record-retention", "wallet-sweep",
-            "default-network-backfill", "function-code-cleanup"}
+            "default-network-backfill", "function-code-cleanup", "function-hostname-expiry"}
 
     @staticmethod
     def job_of(cronjob):

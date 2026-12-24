@@ -37,6 +37,6 @@ spec:
             requests:
               cpu: 50m
               memory: 32Mi
+            # No CPU limit, like every app pod (titan-ops architecture/platform-infra.md#pod-priority).
             limits:
-              cpu: 200m
               memory: 64Mi
