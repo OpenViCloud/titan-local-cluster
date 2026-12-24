@@ -27,7 +27,7 @@ It runs **on the host**, not in a Lima VM: a VM would nest KVM, and the cold sta
 sudo bash function/host/install.sh      # once: thin pool, k3s (--secrets-encryption), kata-deploy (shim fc, devmapper)
 bash function/up.sh                     # Knative 1.24.0, net-kourier, RuntimeClass kata-fc, registry, log store and Vector, function worker; the local cluster first (secrets.env)
 printf 'TUNNEL_TOKEN=%s\n' "$token" | bash function/up.sh --public   # also the Cloudflare Tunnel connector (off by default; token on stdin)
-bash function/verify.sh                 # a sample function through the registry and Knative, and the log store's Basic Auth (secrets.env); PASS/FAIL per line
+bash function/verify.sh                 # a sample function through the registry and Knative, the log store's Basic Auth (secrets.env), and a function pod's line reaching the log store; PASS/FAIL per line
 bash function/runtimes-verify.sh <sha>  # the runtime images of OpenViCloud/titan-function-runtimes (python3.15, nodejs26, go) at the full 40-hex commit <sha>, run as Knative Services and CronJobs
 ```
 
@@ -42,7 +42,7 @@ sudo bash function/host/uninstall.sh
 ## What is where
 
 - `host/install.sh`, `host/uninstall.sh`: the parts that need root. `host/node-images.sh`: makes the kubelet list every image of the machine in `node.status.images` (it lists the 50 largest otherwise, and the function worker reads that list to know which runtime a machine has); `install.sh` runs it, and `sudo bash function/host/node-images.sh` does it on a host that is already installed (it restarts k3s if it runs (active, activating or reloading), waits until the kubelet reports the setting, and puts the old file back (or removes the new one) if it does not; on the dev host the containers kept running and the worker pod did not restart).
-- `manifests/worker`: the function worker (namespace; RBAC: list nodes, list the pods of every namespace (the count of instances alive and the time each cron run ran, for billing), get/create/patch pods and delete them as a collection in `titan-function-system`, and cluster-wide the objects of a tenant's namespace, a version's Secret, a function's Knative Service (delete too) and its revisions (read, and patch: a revision's min-scale), a function's CronJob (get, create, patch, delete), the CronJobs' Jobs (list, patch); Deployment with the cluster's ranges for a tenant's `NetworkPolicy` and the log store's address).
+- `manifests/worker`: the function worker (namespace; RBAC: list nodes, list the pods of every namespace (the count of instances alive and the time each cron run ran, for billing), get/create/patch pods and delete them as a collection in `titan-function-system`, and cluster-wide the objects of a tenant's namespace, a version's Secret, a function's Knative Service (delete too) and its revisions (read, and patch: a revision's min-scale), a function's CronJob (get, create, patch, delete), the CronJobs' Jobs (list, patch), a custom hostname's domain claim and domain mapping (get, create, patch, delete); Deployment with the cluster's ranges for a tenant's `NetworkPolicy` and the log store's address).
 - `manifests/public`: the Cloudflare Tunnel connector and its NetworkPolicy (namespace `titan-function-public`; applied by `up.sh --public` only).
 - `manifests/logs`: VictoriaLogs and Vector (namespace `titan-function-logs`; Vector's RBAC: get, list, watch pods, namespaces and nodes, nothing written).
 - `manifests/crds`, `manifests/cluster`: kustomize. Knative and net-kourier are not copied here: the kustomizations download

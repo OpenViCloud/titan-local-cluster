@@ -9,6 +9,8 @@ cluster. What needs the cluster (a function answering, scale to zero) is functio
 
 Run:  python3 tests/test_function_cluster.py     (needs kubectl, ruby and network: the Knative manifests are
       release assets of knative/serving and knative-extensions/net-kourier)
+
+Ubuntu only, as the function cluster: on macOS the scripts meet BSD sed and no /proc/meminfo, so the whole file skips.
 """
 import hashlib
 import json
@@ -17,9 +19,16 @@ import pathlib
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.request
+
+
+def setUpModule():
+    if sys.platform == "darwin":
+        raise unittest.SkipTest("the function cluster runs on Ubuntu only: its scripts use GNU sed and /proc/meminfo")
+
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 FUNCTION = REPO / "function"
@@ -146,6 +155,8 @@ class RenderTest(unittest.TestCase):
             ("", "secrets"): {"create", "patch", "deletecollection"},
             ("serving.knative.dev", "services"): {"get", "create", "patch", "delete"},
             ("serving.knative.dev", "revisions"): {"get", "patch"},
+            ("serving.knative.dev", "domainmappings"): {"get", "create", "patch", "delete"},
+            ("networking.internal.knative.dev", "clusterdomainclaims"): {"get", "create", "patch", "delete"},
             ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
             ("batch", "jobs"): {"list", "patch"},
         }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a min-scale: by a suspension or a resume, or by a deploy for a suspended tenant")
