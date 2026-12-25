@@ -988,6 +988,41 @@ class RunnerTrustsExtraCa(unittest.TestCase):
         self.assertLess(run_sh.index(guard), run_sh.index("npm install"))
 
 
+class RunnerGrep(unittest.TestCase):
+    """REGRESSION_GREP, set by run-module.sh of OpenViCloud/titan-regression, runs only the tests whose title matches it,
+    to rerun the cases a serial describe skipped after a failure; unset or empty, every test runs."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.run_sh = first(render("regression-runner"), "ConfigMap", "titan-regression-runner")["data"]["run.sh"]
+
+    def playwright_args(self, grep):
+        """The arguments npx gets from the lines of run.sh that start Playwright, run with a stand-in npx."""
+        start = self.run_sh.index("grep_args=()")
+        end = self.run_sh.index("\n", self.run_sh.index("npx playwright test"))
+        block = self.run_sh[start:end].replace("node /runner/redact.js", "cat")
+        with tempfile.TemporaryDirectory() as bin_dir:
+            npx = pathlib.Path(bin_dir) / "npx"
+            npx.write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$@"\n')
+            npx.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            if grep is not None:
+                env["REGRESSION_GREP"] = grep
+            out = subprocess.run(["bash", "-c", "set -u\n" + block], env=env, capture_output=True, text=True, check=True)
+        return [line for line in out.stdout.splitlines() if not line.startswith("GREP ")]
+
+    def test_without_the_variable_every_test_runs(self):
+        self.assertEqual(self.playwright_args(None), ["playwright", "test"])
+        self.assertEqual(self.playwright_args(""), ["playwright", "test"])
+
+    def test_the_variable_passes_as_one_grep_argument(self):
+        self.assertEqual(self.playwright_args("VM-24|NET-30 port 80"),
+                         ["playwright", "test", "--grep", "VM-24|NET-30 port 80"])
+
+    def test_the_log_says_which_tests_it_chose(self):
+        self.assertIn('echo "GREP $REGRESSION_GREP"', self.run_sh)
+
+
 class WorkerTrustsExtraCa(unittest.TestCase):
     """Behind a TLS-inspecting proxy the worker cannot download a template's image (x509: certificate signed by unknown
     authority): it trusts only its image's store. Dev's command pods mount ConfigMap titan-extra-ca, optional, and Go reads
