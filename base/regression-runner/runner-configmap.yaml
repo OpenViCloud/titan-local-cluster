@@ -41,8 +41,9 @@ data:
     fi
 
     echo "RUNNING ${#specs[@]} spec file(s)"
-    # REGRESSION_GREP (run-module.sh --grep of OpenViCloud/titan-regression) runs only the tests whose title matches,
-    # to rerun what a serial describe skipped after a failure; unset or empty, every test runs.
+    # REGRESSION_GREP (set on the job by run-module.sh of OpenViCloud/titan-regression from its own REGRESSION_GREP)
+    # runs only the tests whose title matches, to rerun what a serial describe skipped after a failure; unset or empty,
+    # every test runs.
     grep_args=()
     if [ -n "${REGRESSION_GREP:-}" ]; then
       grep_args=(--grep "$REGRESSION_GREP")
