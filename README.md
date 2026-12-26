@@ -28,7 +28,7 @@ Design, rules and runbook of the dev cluster: [docs/topology.md](docs/topology.m
 | `gitops/<app>/` | Dev's overlay of each app, on `../../base/<app>` |
 | `scripts/pull-images.py` | Moves dev to the images other repositories published from main |
 | `function/` | The function cluster on the Ubuntu host (Kata `fc`, Knative, a registry, a log store): a second k3s outside `gitops/` and `base/`, applied by `function/up.sh`, not by ArgoCD; [function/README.md](function/README.md) |
-| `tests/` | Render checks of the overlays, the Lima files and the resize of an existing VM, the pull script, the Keycloak theme check, the function cluster's render, pins and script gates (`test_function_cluster.py`), and the guest-log sweeper compared with titan-ops's template |
+| `tests/` | Render checks of the overlays, the Lima files and the edit of an existing VM to its file (size, mount type), the pull script, the Keycloak theme check, the function cluster's render, pins and script gates (`test_function_cluster.py`), and the guest-log sweeper compared with titan-ops's template |
 
 ## Run
 
@@ -36,14 +36,14 @@ Needs, on either OS: 16 GB (the two VMs' ceilings, 6 + 7 GiB on macOS and 5 + 4 
 repositories and the images (linux/arm64 and linux/amd64) are public. titan-incus runs KVM guests, so it needs nested virtualization:
 - macOS: an Apple M3 or later.
 - Ubuntu: x86_64 with KVM (`/dev/kvm` writable by your user) and nesting on (`cat /sys/module/kvm_intel/parameters/nested` says `Y`,
-  or `kvm_amd`'s says `1`), and QEMU (`qemu-system-x86` and `qemu-utils`). The two VMs talk through the host's 127.0.0.1, not Lima's user-v2 network,
+  or `kvm_amd`'s says `1`), and QEMU (`qemu-system-x86` and `qemu-utils`) with `virtiofsd`, which mounts the S3 data into titan-k3s ([docs/topology.md#s3](docs/topology.md#s3)). The two VMs talk through the host's 127.0.0.1, not Lima's user-v2 network,
   which made QEMU 10.2.1 abort under load.
 
 On Ubuntu, apt has no Lima package. This installs QEMU, then Lima 2.2.1 and kubectl into `~/.local` with their checksums checked
 (root only for the two `sudo` lines; `~/.local/bin` is on Ubuntu's `PATH` after you log in again, or `export PATH="$HOME/.local/bin:$PATH"` now):
 
 ```sh
-sudo apt-get install -y qemu-system-x86 qemu-utils curl openssl python3
+sudo apt-get install -y qemu-system-x86 qemu-utils virtiofsd curl openssl python3
 sudo usermod -aG kvm "$USER"     # then log in again, so /dev/kvm is writable by you
 mkdir -p ~/.local/bin && cd "$(mktemp -d)"
 curl -fsSLO https://github.com/lima-vm/lima/releases/download/v2.2.1/lima-2.2.1-Linux-x86_64.tar.gz
@@ -64,11 +64,11 @@ Ubuntu also 8443 and 30833) another cluster or program already holds, and names 
 The bootstrap keeps the values it generates in `~/.config/titan-local-cluster/` (`secrets.env`, the S3 CA and SeaweedFS's certificate, Titan's client identity `titan-client.crt`/`.key`, the metrics certificate `incus-metrics.crt`/`.key`; keys mode 600; and, on a host behind a TLS-inspecting proxy, its CA as `extra-ca.crt`, [docs/topology.md#extra-ca](docs/topology.md#extra-ca)), so a rebuilt cluster gets them again; keep that folder. Behind a TLS-inspecting proxy a new titan-k3s gets no ArgoCD: build or rebuild it off the proxy ([docs/topology.md#extra-ca](docs/topology.md#extra-ca)). Backups go to SeaweedFS in titan-k3s (`gitops/seaweedfs`), over TLS at `https://lima-titan-k3s.internal:30833`, with its data in `~/.local/share/titan-local-cluster/s3` on the host, which outlives the VM. Docker must not be running.
 
 ```sh
-bash lima/scripts/up.sh      # creates the VMs on first run, brings a VM to its Lima file's cpus, memory and provision scripts (stopping it if it runs), starts them, stops if titan-incus's thin pool is not active, trusts an extra CA if present (the VMs first, ArgoCD once it is up), applies secrets, trusts the S3 CA, joins cluster local to titan-incus, has titan-incus trust the metrics certificate, applies root-local, drops the Applications of the old names
+bash lima/scripts/up.sh      # creates the VMs on first run, brings a VM to its Lima file's cpus, memory, mount type and provision scripts (stopping it if it runs), starts them, stops if titan-incus's thin pool is not active, trusts an extra CA if present (the VMs first, ArgoCD once it is up), applies secrets, trusts the S3 CA, joins cluster local to titan-incus, has titan-incus trust the metrics certificate, applies root-local, drops the Applications of the old names
 bash lima/scripts/down.sh    # stops both VMs; disks stay (guest VMs in titan-incus stop too, see below)
 ```
 
-A new `cpus` or `memory` in `lima/<os>/*.yaml`, or any change to a script in `lima/provision/` (a comment too), reaches an existing VM at the next `up.sh`, which stops the VM, edits it and starts it again; the pods come back by themselves, customer VMs in titan-incus do not ([docs/topology.md#ram-budget](docs/topology.md#ram-budget), [docs/topology.md#provision-sync](docs/topology.md#provision-sync)).
+A new `cpus`, `memory` or `mountType` in `lima/<os>/*.yaml`, or any change to a script in `lima/provision/` (a comment too), reaches an existing VM at the next `up.sh`, which stops the VM, edits it and starts it again; the pods come back by themselves, customer VMs in titan-incus do not ([docs/topology.md#ram-budget](docs/topology.md#ram-budget), [docs/topology.md#provision-sync](docs/topology.md#provision-sync)).
 
 ArgoCD: http://argocd.localhost:8080 · portal: http://portal.localhost:8080 · metrics (vmui, no sign-in): http://metrics.localhost:8080/vmui/.
 

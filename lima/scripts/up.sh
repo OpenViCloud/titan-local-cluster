@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts the local cluster (docs/topology.md#layout): both Lima VMs, created on first use and brought to their Lima
-# file's cpus and memory (docs/topology.md#ram-budget) and provision scripts (docs/topology.md#provision-sync), a check
+# file's cpus and memory (docs/topology.md#ram-budget), mountType (docs/topology.md#s3) and provision scripts
+# (docs/topology.md#provision-sync), a check
 # that titan-incus's thin pool is active (lima/scripts/incus-thinpool.sh), then an extra CA of the host if it has one
 # (docs/topology.md#extra-ca; the VMs first, ArgoCD once it is up, the ConfigMaps of the regression runner and the worker
 # once their namespaces are made), the secrets, the S3 CA, cluster local joined to
@@ -46,13 +47,13 @@ for vm in titan-incus titan-k3s; do
     [ -z "$expression" ] || reprovision+=(--set "$expression")
   done <<< "$provision"
   if [ -n "$resize" ] || [ -n "$provision" ]; then
-    [ -z "$resize" ] || echo "$vm: editing to $resize of $vm.yaml."
+    [ -z "$resize" ] || echo "$vm: editing it to $vm.yaml: $resize."
     [ -z "$provision" ] || echo "$vm: copying in $((${#reprovision[@]} / 2)) provision script(s) changed in lima/provision/."
     if [ "$status" = "Running" ]; then
       echo "$vm: stopping it for a minute or two."
       limactl stop "$vm"
     fi
-    # $resize unquoted: two flags and their values, or none. The array form keeps bash 3.2 (macOS) quiet under set -u
+    # $resize unquoted: up to three flags and their values, or none. The array form keeps bash 3.2 (macOS) quiet under set -u
     # when it is empty.
     limactl edit --tty=false "$vm" $resize ${reprovision[@]+"${reprovision[@]}"}
     status="Stopped"
