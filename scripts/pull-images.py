@@ -8,7 +8,9 @@ It writes, and only writes; committing and pushing to main is the deploy (ArgoCD
 each dev overlay in IMAGES, the newest commit every workflow of that repository published from main (images of one
 repository move together). Every tag moves: dev runs only images CI published. Each overlay's `images` entry must be
 the name base/<app>/deployment.yaml gives the image: any other name matches nothing, and dev would silently run the
-base's placeholder, so the pull stops there instead. Everything is read and checked before anything is written: one
+base's placeholder, so the pull stops there instead. A tag never moves back: when GitHub says the chosen commit is
+not after the overlay's current tag (behind or diverged), the pull stops too; run it again, GitHub's run list can miss
+its newest run. Everything is read and checked before anything is written: one
 bad row writes nothing.
 
 Exit 0 written / nothing to do · 2 error, nothing written. The last stdout line is PULL_RESULT=WRITTEN|NO_CHANGE|ERROR;
@@ -38,6 +40,7 @@ WAIT_LIMIT_SECONDS = 20 * 60
 WAIT_POLL_SECONDS = 30
 GH_TIMEOUT_SECONDS = 60
 GIT_SHA = re.compile(r"^[0-9a-f]{40}$")
+COMMIT_TAG = re.compile(r"^[0-9a-f]{7,40}$")
 TAG = re.compile(r'^(\s*newTag:\s*)"([^"]+)"', re.MULTILINE)
 NEW_NAME = re.compile(r"^(\s*newName:\s*)(\S+)\n", re.MULTILINE)
 ENTRY_NAME = re.compile(r"^(\s*-\s*name:\s*)(\S+)\n", re.MULTILINE)
@@ -130,6 +133,18 @@ def repository_commit(run, repo, workflows):
     raise ToolError(repo + ": no commit among the last 30 successful push runs on main of " + ", ".join(workflows))
 
 
+def refuse_older(run, repo, current, chosen, where):
+    """Stop unless the chosen commit comes after the overlay's tag: a run list without its newest run picks an older
+    commit, and dev would go back to it."""
+    # A tag that is no commit (local-<12 hex>) has nothing on GitHub to compare with.
+    if not COMMIT_TAG.match(current):
+        return
+    status = json.loads(gh_api(run, "repos/" + repo + "/compare/" + current + "..." + chosen))["status"]
+    if status not in ("ahead", "identical"):
+        raise ToolError(where + ": " + repo + " " + chosen + " is " + status + " against the current tag " + current
+                        + "; a pull never moves a tag back. GitHub's run list can miss its newest run: run again")
+
+
 def commit_runs(run, repo, workflow, sha):
     """Push runs on main of one workflow for one commit, newest first; no status filter, a failed run counts."""
     query = ("repos/" + repo + "/actions/workflows/" + workflow + "/runs?branch=main&event=push&head_sha=" + sha
@@ -218,6 +233,7 @@ def main(argv, images, run, root, sleep=time.sleep, clock=time.monotonic):
             new_text = text
             wanted = commits[image["repo"]][:image["tag_length"]]
             if tags[0][1] != wanted:
+                refuse_older(run, image["repo"], tags[0][1], commits[image["repo"]], where)
                 new_text = TAG.sub(lambda match: match.group(1) + '"' + wanted + '"', new_text)
                 changes.append(image["app"] + ": " + tags[0][1] + " -> " + wanted)
             if new_text != path.read_text():

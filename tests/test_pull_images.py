@@ -39,8 +39,10 @@ class FakeGitHub:
     """Answers workflow runs (head shas newest first, per workflow file). Any read of titan-ops fails the test: dev
     builds on this repository's base and moves no titan-ops commit."""
 
-    def __init__(self, head_shas, fail=None, commit_runs=None, hang=None):
+    def __init__(self, head_shas, fail=None, commit_runs=None, hang=None, compare="ahead"):
         self.head_shas = head_shas
+        # GitHub's status of every <current tag>...<chosen commit> comparison.
+        self.compare = compare
         # Runs of one commit per workflow file, one state per query (the last one repeats): None is no run yet,
         # else (status, conclusion).
         self.commit_runs = commit_runs or {}
@@ -58,6 +60,8 @@ class FakeGitHub:
             raise subprocess.TimeoutExpired(cmd, pull.GH_TIMEOUT_SECONDS)
         if self.fail is not None and self.fail in joined:
             return subprocess.CompletedProcess(cmd, 1, "", "boom: " + self.fail)
+        if "/compare/" in joined:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"status": self.compare}), "")
         if "head_sha=" in joined:
             workflow = joined.split("/actions/workflows/")[1].split("/")[0]
             states = self.commit_runs[workflow]
@@ -224,6 +228,55 @@ class PullTests(unittest.TestCase):
         self.assertIn('newTag: "4410205"', self.read("site"))
         self.assertIn("configMapGenerator:\n  - name: cfg\n", self.read("site"))
 
+    def test_a_commit_not_after_the_current_tag_is_an_error_and_writes_nothing(self):
+        # The run list once came back without its newest run (2026-12-23) and an older worker reached dev.
+        self.write("portal", overlay("portal", "portal", PORTAL["image"], "1111111"))
+        before = (self.read("site"), self.read("portal"))
+        for status in ("behind", "diverged"):
+            runner = FakeGitHub({"ci-site.yml": SHA, "ci-portal.yml": SHA}, compare=status)
+            code, out, err = run([SITE, PORTAL], runner, self.root)
+            self.assertEqual(code, 2, status)
+            self.assertEqual((self.read("site"), self.read("portal")), before, status)
+            for part in ("f5bcd6c", SHA, status, "gitops/site/kustomization.yaml"):
+                self.assertIn(part, err, status)
+            self.assertEqual(last_line(out), "PULL_RESULT=ERROR", status)
+
+    def test_one_older_commit_stops_the_other_repositories_too(self):
+        worker = dict(SITE, repo="OpenViCloud/example-worker", workflow="ci.yml",
+                      image="ghcr.io/openvicloud/example-worker", app="incus-worker")
+        self.write("incus-worker", overlay("incus-worker", "incus-worker", worker["image"], "1111111"))
+        before = (self.read("site"), self.read("incus-worker"))
+        fake = FakeGitHub({"ci-site.yml": SHA, "ci.yml": SHA})
+
+        def runner(cmd):
+            fake.compare = "behind" if "example-worker/compare/" in " ".join(cmd) else "ahead"
+            return fake(cmd)
+        code, out, _ = run([SITE, worker], runner, self.root)
+        self.assertEqual(code, 2)
+        self.assertEqual((self.read("site"), self.read("incus-worker")), before)
+        self.assertEqual(last_line(out), "PULL_RESULT=ERROR")
+
+    def test_the_comparison_runs_from_the_current_tag_to_the_chosen_commit(self):
+        # The other way round, "ahead" would mean older.
+        runner = FakeGitHub({"ci-site.yml": SHA})
+        code, _, err = run([SITE], runner, self.root)
+        self.assertEqual(code, 0, err)
+        self.assertIn(["gh", "api", "repos/OpenViCloud/example-web/compare/f5bcd6c..." + SHA], runner.calls)
+
+    def test_an_identical_commit_under_a_tag_of_another_length_is_written(self):
+        self.write("site", overlay("site", "site", SITE["image"], SHA))
+        code, _, err = run([SITE], FakeGitHub({"ci-site.yml": SHA}, compare="identical"), self.root)
+        self.assertEqual(code, 0, err)
+        self.assertIn('newTag: "4410205"', self.read("site"))
+
+    def test_a_comparison_that_fails_writes_nothing(self):
+        text = self.read("site")
+        code, out, err = run([SITE], FakeGitHub({"ci-site.yml": SHA}, fail="/compare/"), self.root)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.read("site"), text)
+        self.assertIn("boom", err)
+        self.assertEqual(last_line(out), "PULL_RESULT=ERROR")
+
     def test_a_github_call_that_times_out_writes_nothing(self):
         text = self.read("site")
         code, out, _ = run([SITE], FakeGitHub({"ci-site.yml": SHA}, hang="/runs"), self.root)
@@ -268,6 +321,8 @@ class LocalTagTests(unittest.TestCase):
     def test_a_local_tag_moves_to_what_main_published(self):
         code, out, err = self.pull()
         self.assertEqual(code, 0, err)
+        # GitHub knows no such commit: comparing it would fail and keep the tag for good.
+        self.assertFalse([call for call in self.runner.calls if self.LOCAL in " ".join(call)])
         for app in ("site", "portal", "incus-worker"):
             self.assertIn('newTag: "4410205"', self.read(app), app)
         self.assertIn("site: " + self.LOCAL + " -> 4410205", out)

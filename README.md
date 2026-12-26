@@ -127,7 +127,9 @@ The refresh is so ArgoCD need not wait for its next poll: a push took 162 s to a
 (measured once, 2026-10-22). Do the same after merging a pull request here. Code of other repositories reaches dev
 only as the images their CI publishes from main.
 
-An `images` entry other than the name `base/<app>` gives the image is an ERROR. One bad row writes nothing.
+An `images` entry other than the name `base/<app>` gives the image is an ERROR. So is a chosen commit that is not after the overlay's
+current tag (GitHub's comparison says `behind` or `diverged`): GitHub's list of runs can miss its newest one, so run the
+pull again. One bad row writes nothing.
 
 `--wait <repo>@<commit>`, right after merging a pull request of a repository in `IMAGES` (the `repo` value as the
 table spells it, the merge commit in full 40 hex), only waits and writes nothing: until every workflow `IMAGES` lists
