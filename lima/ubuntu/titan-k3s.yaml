@@ -10,7 +10,10 @@ cpus: 3
 memory: 5GiB
 disk: 30GiB
 # SeaweedFS's data (gitops/seaweedfs) lives on the host, so it outlives `limactl delete titan-k3s`; up.sh makes the folder.
-# A fixed mountPoint, because the manifest's hostPath cannot name the user's home.
+# A fixed mountPoint, because the manifest's hostPath cannot name the user's home. virtiofs, not QEMU's default 9p: on 9p the
+# filer's leveldb journal lost chunks at most reopens from 2026-11-28, a pod restart too, and the bucket lost what they held
+# (docs/topology.md#s3). Lima 2.2.1 calls virtiofs on Linux experimental; it needs the host's virtiofsd.
+mountType: virtiofs
 mounts:
 - location: "~/.local/share/titan-local-cluster/s3"
   mountPoint: /mnt/titan-s3

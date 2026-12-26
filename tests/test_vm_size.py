@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""lima/scripts/vm-size.py: the `limactl edit` flags that bring an existing VM to the cpus and memory of its Lima file,
-nothing when they already match (docs/topology.md#ram-budget). up.sh creates a VM only once, so without it a new size
-in the file never reaches a VM that exists.
+"""lima/scripts/vm-size.py: the `limactl edit` flags that bring an existing VM to the cpus, memory and mountType of its Lima
+file, nothing when they already match (docs/topology.md#ram-budget, docs/topology.md#s3). up.sh creates a VM only once, so
+without it a new size or mount type in the file never reaches a VM that exists.
 
 Run:  python3 tests/test_vm_size.py     (the repo-file test needs ruby: python's stdlib reads no YAML)
 """
@@ -16,11 +16,13 @@ SCRIPT = ROOT / "lima" / "scripts" / "vm-size.py"
 GIB = 1024 ** 3
 
 
-def run(yaml_text, cpus, memory_bytes):
-    """(exit code, stdout, stderr) of vm-size.py for a Lima file and the instance `limactl list --json` reports."""
+def run(yaml_text, cpus, memory_bytes, mount_type=None):
+    """(exit code, stdout, stderr) of vm-size.py for a Lima file and the instance `limactl list --json` reports; the
+    instance's config holds mountType only when its file set one, as Lima 2.2.1 reports it."""
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
         f.write(yaml_text)
-    instance = json.dumps({"name": "titan-k3s", "status": "Running", "cpus": cpus, "memory": memory_bytes})
+    config = {} if mount_type is None else {"mountType": mount_type}
+    instance = json.dumps({"name": "titan-k3s", "status": "Running", "cpus": cpus, "memory": memory_bytes, "config": config})
     out = subprocess.run(["python3", str(SCRIPT), f.name], input=instance + "\n", capture_output=True, text=True)
     pathlib.Path(f.name).unlink()
     return out.returncode, out.stdout.strip(), out.stderr
@@ -51,12 +53,29 @@ class VmSizeTest(unittest.TestCase):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("cpus", err)
 
+    def test_a_file_mount_type_the_vm_lacks_is_edited_in(self):
+        self.assertEqual(run(FILE + "mountType: virtiofs\n", 3, 6 * GIB), (0, "--mount-type virtiofs", ""))
+
+    def test_a_vm_on_another_mount_type_gets_the_files(self):
+        self.assertEqual(run(FILE + "mountType: virtiofs\n", 3, 6 * GIB, "9p"), (0, "--mount-type virtiofs", ""))
+
+    def test_a_vm_on_the_files_mount_type_needs_nothing(self):
+        self.assertEqual(run(FILE + "mountType: virtiofs\n", 3, 6 * GIB, "virtiofs"), (0, "", ""))
+
+    def test_size_and_mount_type_come_in_one_line(self):
+        self.assertEqual(run(FILE + "mountType: virtiofs\n", 2, 6 * GIB), (0, "--cpus 3 --memory 6 --mount-type virtiofs", ""))
+
+    def test_a_file_without_mount_type_leaves_the_vms(self):
+        self.assertEqual(run(FILE, 3, 6 * GIB, "9p"), (0, "", ""))
+
     def test_the_repo_files_read_as_ruby_reads_them(self):
         for path in sorted((ROOT / "lima").glob("*/titan-*.yaml")):
             spec = json.loads(subprocess.run(
                 ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(STDIN.read))"],
                 input=path.read_text(), capture_output=True, text=True, check=True).stdout)
             want = f"--cpus {spec['cpus']} --memory {int(spec['memory'].removesuffix('GiB'))}"
+            if "mountType" in spec:
+                want += f" --mount-type {spec['mountType']}"
             code, out, _ = run(path.read_text(), 1, 1 * GIB)
             self.assertEqual((code, out), (0, want), path)
 
