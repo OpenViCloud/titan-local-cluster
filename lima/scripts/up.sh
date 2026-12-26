@@ -37,7 +37,7 @@ for vm in titan-incus titan-k3s; do
     limactl create --name "$vm" --tty=false "$vms/$vm.yaml"
     status="Stopped"
   fi
-  # create reads the file once: a VM made before its file's cpus or memory or provision scripts changed keeps the old ones
+  # create reads the file once: a VM made before its file's cpus, memory, mountType or provision scripts changed keeps the old ones
   # until it is edited, and Lima edits only a stopped VM (docs/topology.md#ram-budget, docs/topology.md#provision-sync).
   resize=$(limactl list --json "$vm" | python3 "$here/scripts/vm-size.py" "$vms/$vm.yaml")
   provision=$(limactl list --json "$vm" | python3 "$here/scripts/vm-provision.py" "$vms/$vm.yaml")
@@ -46,7 +46,7 @@ for vm in titan-incus titan-k3s; do
     [ -z "$expression" ] || reprovision+=(--set "$expression")
   done <<< "$provision"
   if [ -n "$resize" ] || [ -n "$provision" ]; then
-    [ -z "$resize" ] || echo "$vm: resizing to $resize of $vm.yaml."
+    [ -z "$resize" ] || echo "$vm: editing to $resize of $vm.yaml."
     [ -z "$provision" ] || echo "$vm: copying in $((${#reprovision[@]} / 2)) provision script(s) changed in lima/provision/."
     if [ "$status" = "Running" ]; then
       echo "$vm: stopping it for a minute or two."

@@ -52,8 +52,11 @@ if sys.argv[3]:
     cpus, gib = 1, 1
 provision = [{"mode": "system", "script": "old\n" if sys.argv[4] else open(os.path.join(os.path.dirname(sys.argv[1]), url)).read()}
              for url in re.findall(r"^    url: (\S+)$", text, re.M)]
-print(json.dumps({"name": sys.argv[2], "cpus": cpus, "memory": gib * 1024 ** 3,
-                  "config": {"portForwards": [], "provision": provision}}))' "$FAKE_VMS/$vm.yaml" "$vm" "$small" "$old"
+mount = re.search(r"^mountType: (\S+)", text, re.M)
+config = {"portForwards": [], "provision": provision}
+if mount:
+    config["mountType"] = mount.group(1)
+print(json.dumps({"name": sys.argv[2], "cpus": cpus, "memory": gib * 1024 ** 3, "config": config}))' "$FAKE_VMS/$vm.yaml" "$vm" "$small" "$old"
     elif [ -e "$FAKE_DIR/$vm.running" ] || case " $FAKE_RUNNING " in *" $vm "*) true ;; *) false ;; esac; then echo Running
     else echo Stopped; fi ;;
   start) [ -n "$FAKE_START_STOPS" ] || touch "$FAKE_DIR/$vm.running"; exit "$FAKE_START_RC" ;;
@@ -128,7 +131,7 @@ awk '$1 == "stop" && $2 == "titan-k3s" {s=NR} $1 == "edit" && /titan-k3s/ {e=NR}
   && ok "a running VM at an older size is stopped, edited, then started" || bad "resize order: $(cat "$WORK/log")"
 grep -qx "edit --tty=false titan-k3s $k3s_size" "$WORK/log" && ok "the edit carries the file's cpus and memory" || bad "edit flags: $(grep '^edit' "$WORK/log")"
 grep -q -e '^stop titan-incus' -e '^edit .*titan-incus' -e '^start titan-incus' "$WORK/log" && bad "the VM at its file's size was touched: $(cat "$WORK/log")" || ok "a VM at its file's size is not stopped"
-printf '%s' "$OUT" | grep -q "titan-k3s: resizing to $k3s_size" && ok "up.sh says it resizes" || bad "message: $OUT"
+printf '%s' "$OUT" | grep -q "titan-k3s: editing to $k3s_size" && ok "up.sh says it resizes" || bad "message: $OUT"
 
 run_up 0 "" "" "" titan-k3s
 grep -q '^stop titan-k3s' "$WORK/log" && bad "a stopped VM was stopped again: $(cat "$WORK/log")" || ok "a stopped VM at an older size is edited without a stop"
