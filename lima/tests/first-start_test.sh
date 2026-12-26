@@ -34,7 +34,7 @@ cat > "$WORK/bin/limactl" <<'FAKE'
 # leaves it Running unless $FAKE_START_STOPS is set; `stop` stops it. The provision grep prints "VM: done" unless the VM is
 # named in $FAKE_UNPROVISIONED. `list --json` reports the cpus, memory, mountType and provision scripts of the VM's file in
 # $FAKE_VMS, or 1 CPU and 1 GiB for a VM named in $FAKE_SMALL, an old script for a VM named in $FAKE_OLD, mountType 9p for a
-# VM named in $FAKE_9P, until `edit` ran on it;
+# VM named in $FAKE_9P when its file sets one, until `edit` ran on it;
 # `edit` keeps its arguments one per line in $FAKE_DIR/<vm>.edit. Every call is logged.
 printf '%s\n' "$*" >> "$FAKE_LOG"
 vm=""
