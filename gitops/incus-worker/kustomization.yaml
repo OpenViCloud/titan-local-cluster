@@ -25,4 +25,4 @@ images:
   # Matched by the name base/incus-worker gives the image (scripts/pull-images.py stops on any other).
   - name: incus-worker
     newName: ghcr.io/openvicloud/titan-incus-worker
-    newTag: "d4321befc335094f06b506a74f143d9d8b0fe1e8"
+    newTag: "b7f0eabe6da748e35f4aa2486b3143921087f390"
