@@ -2,6 +2,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: control-plane-migrate
+  labels:
+    app: control-plane-migrate
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -13,6 +15,7 @@ spec:
       # Never: OnFailure restarts in place and the job-controller deletes the pod at the backoff limit,
       # taking the logs with it; each failed attempt now keeps its pod for the SyncFail hook (deploy-hook-logs.yaml).
       restartPolicy: Never
+      priorityClassName: titan-platform
       imagePullSecrets:
         - name: ghcr-credentials
       containers:
