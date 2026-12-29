@@ -69,6 +69,7 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      priorityClassName: titan-platform
       serviceAccountName: deploy-hook-logs
       containers:
         - name: collect

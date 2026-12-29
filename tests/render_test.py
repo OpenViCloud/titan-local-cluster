@@ -324,6 +324,9 @@ class PodPriority(unittest.TestCase):
                     self.assertIn("memory", c["resources"]["limits"], name)
                     self.assertNotIn("cpu", c["resources"]["limits"], name)
                     self.assertIn("cpu", c["resources"]["requests"], name)
+        for name in ("control-plane-migrate", "control-plane-deploy-hook-logs"):
+            job = first(render("control-plane"), "Job", name)
+            self.assertEqual(job["spec"]["template"]["spec"].get("priorityClassName"), "titan-platform", name)
         keycloak = yaml_file(BASE / "keycloak" / "values.yaml")
         self.assertEqual(keycloak["priorityClassName"], "titan-platform")
         nats = yaml_file(BASE / "nats" / "values.yaml")
