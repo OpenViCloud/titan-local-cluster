@@ -29,6 +29,9 @@ configMapGenerator:
       # stays Syncing, since no worker leases its command.
       - FunctionClusters__0__Id=local-function
       - FunctionClusters__0__Name=Local functions
+      # That cluster's k3s does not start at boot, and macOS has none: /healthz/reconcilers would read Unhealthy while its
+      # worker is off. Everywhere else the control plane counts function clusters.
+      - ReconcilerLiveness__CountFunctionClusters=false
 
 patches:
   - path: patch-env.yaml
