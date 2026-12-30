@@ -178,6 +178,11 @@ class DevRender(unittest.TestCase):
         })
         self.assertNotEqual(worker_id, listed["Clusters__0__Id"], "a function cluster's id may not be an Incus cluster's")
 
+    # The function cluster's k3s does not start at boot (docs/topology.md#function-cluster), so its worker's polls stop with
+    # every reboot of the host: counted, they would hold /healthz/reconcilers red on a dev cluster that is well.
+    def test_the_reconciler_health_check_leaves_the_function_cluster_out(self):
+        self.assertEqual(cluster_list(render("control-plane")).get("ReconcilerLiveness__CountFunctionClusters"), "false")
+
     # Without the block, a network that asks for public IPv6 (and so every load balancer) answers 422 IPV6_NOT_AVAILABLE.
     # The block is the one lima/provision/incus.sh routes on ovnup: the control plane hands out /64s that titan-incus routes.
     def test_the_clusters_ipv6_block_is_the_one_titan_incus_routes(self):
