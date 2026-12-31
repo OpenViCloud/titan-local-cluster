@@ -51,7 +51,7 @@ server:
               for: 30s
               annotations:
                 summary: "Postgres titan-db does not answer"
-            # titan-ops architecture/background-jobs.md#stored-text-scan. Every control plane pod exports every finding, so
+            # titan-ops architecture/background-jobs.md#stored-text-scan. Every control plane pod exports the same findings, so
             # the pod's own labels are dropped; the window outlasts the scrapes a roll misses, so a roll neither resolves
             # nor repeats the alert.
             - alert: StoredTextFinding

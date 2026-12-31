@@ -857,7 +857,7 @@ class StoredTextAlerts(unittest.TestCase):
     """The alerts of the job that looks for stored attacks (titan-ops architecture/background-jobs.md#stored-text-scan)."""
 
     def test_a_finding_is_one_alert_whichever_pods_report_it(self):
-        # Every control plane pod exports every finding. Without the aggregation a rolled pod changes the labels, which
+        # Every control plane pod exports the same findings. Without the aggregation a rolled pod changes the labels, which
         # resolves the alert and fires it again; without the window a scrape missed during a roll does the same.
         expr = alert("StoredTextFinding")["expr"]
         self.assertRegex(expr, r"max by \(finding, table, column, row, kind\)")
