@@ -845,6 +845,38 @@ class DevMeterTick(unittest.TestCase):
             self.assertNotIn("METER_INTERVAL_MINUTES", text, app)
 
 
+def alert(name):
+    values = yaml_file(BASE / "monitoring" / "vmalert-values.yaml")
+    rules = [r for g in values["server"]["config"]["alerts"]["groups"] for r in g["rules"] if r["alert"] == name]
+    if len(rules) != 1:
+        raise AssertionError(f"{len(rules)} alerts named {name}")
+    return rules[0]
+
+
+class StoredTextAlerts(unittest.TestCase):
+    """The alerts of the job that looks for stored attacks (titan-ops architecture/background-jobs.md#background-jobs)."""
+
+    def test_a_finding_is_one_alert_whichever_pods_report_it(self):
+        # Every control plane pod exports the same findings. Without the aggregation a rolled pod changes the labels, which
+        # resolves the alert and fires it again; without the window a scrape missed during a roll does the same.
+        expr = alert("StoredTextFinding")["expr"]
+        self.assertRegex(expr, r"max by \(finding, table, column, row, kind\)")
+        self.assertIn("last_over_time(titan_stored_text_finding[10m])", expr)
+        self.assertNotIn("for", alert("StoredTextFinding"))
+
+    def test_the_message_names_the_place_and_the_id_to_accept(self):
+        summary = alert("StoredTextFinding")["annotations"]["summary"]
+        for label in ("finding", "table", "column", "row", "kind"):
+            self.assertIn("{{ $labels.%s }}" % label, summary)
+
+    def test_a_scan_that_never_succeeded_or_whose_cronjob_is_gone_is_stale_too(self):
+        expr = alert("StoredTextScanStale")["expr"]
+        name = 'cronjob="control-plane-job-stored-text-scan"'
+        self.assertIn("kube_cronjob_status_last_successful_time{%s}" % name, expr)
+        self.assertIn("or kube_cronjob_created{%s}" % name, expr)
+        self.assertIn("absent(kube_cronjob_created{%s})" % name, expr)
+
+
 class ScheduledJobs(unittest.TestCase):
     """The control plane's background jobs run when a CronJob calls POST /internal/jobs/{job}, so one pod runs each pass
     however many pods there are; the IPv6 route seed runs after every sync from a PostSync hook
@@ -852,7 +884,7 @@ class ScheduledJobs(unittest.TestCase):
 
     JOBS = {"meter", "backup-schedule", "backup-status", "template-sync-never-asked", "idempotency-cleanup",
             "provider-command-retention", "vm-metric-retention", "usage-record-retention", "wallet-sweep",
-            "default-network-backfill", "function-code-cleanup", "function-hostname-expiry"}
+            "default-network-backfill", "function-code-cleanup", "function-hostname-expiry", "stored-text-scan"}
 
     @staticmethod
     def job_of(cronjob):
@@ -941,6 +973,19 @@ class ScheduledJobs(unittest.TestCase):
             cronjob = self.cronjobs(root)["control-plane-job-wallet-sweep"]
             self.assertEqual(self.minutes_between_runs(cronjob["spec"]["schedule"]) * 60, interval, root)
             self.assertLess(cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"], interval, root)
+
+    def test_the_stored_text_scan_is_missed_twice_before_its_alert_fires(self):
+        # Every 2 hours, and the alert waits long enough that one failed or dropped pass is no alert
+        # (titan-ops architecture/background-jobs.md#background-jobs).
+        for root in (BASE, GITOPS):
+            schedule = self.cronjobs(root)["control-plane-job-stored-text-scan"]["spec"]["schedule"]
+            minute, hour = schedule.split()[:2]
+            self.assertTrue(minute.isdigit(), schedule)
+            every = int(hour.removeprefix("*/"))
+            self.assertEqual(every, 2, schedule)
+            limit = re.search(r"> (\d+) \* 3600", alert("StoredTextScanStale")["expr"])
+            self.assertGreater(int(limit.group(1)), 2 * every)
+            self.assertLess(int(limit.group(1)), 3 * every)
 
     def test_only_the_default_network_backfill_is_suspended(self):
         # Run by hand once at release with kubectl create job --from=cronjob/...; no schedule ever runs it

@@ -1,5 +1,4 @@
-# vmalert evaluates five alerts (node memory, node disk, pod restarts, control plane 5xx, Postgres) on VictoriaMetrics
-# and hands them to the Alertmanager this chart runs.
+# vmalert evaluates the alerts below on VictoriaMetrics and hands them to the Alertmanager this chart runs.
 # The receiver here sends nowhere; an environment that sends (Discord) gives Alertmanager its own config Secret.
 server:
   fullnameOverride: vmalert
@@ -52,6 +51,23 @@ server:
               for: 30s
               annotations:
                 summary: "Postgres titan-db does not answer"
+            # titan-ops architecture/background-jobs.md#background-jobs. Every control plane pod exports the same findings, so
+            # the pod's own labels are dropped; the window outlasts the scrapes a roll misses, so a roll neither resolves
+            # nor repeats the alert.
+            - alert: StoredTextFinding
+              expr: max by (finding, table, column, row, kind) (last_over_time(titan_stored_text_finding[10m])) > 0
+              annotations:
+                summary: "Stored text looks like an attack ({{ $labels.kind }}): {{ $labels.table }}.{{ $labels.column }}, row {{ $labels.row }}, finding {{ $labels.finding }}"
+            # The scan runs every 2 hours: two passes in a row did not succeed. A CronJob that never succeeded counts from
+            # its creation; one that is not reported at all fires after 10 minutes.
+            - alert: StoredTextScanStale
+              expr: |
+                time() - max(kube_cronjob_status_last_successful_time{cronjob="control-plane-job-stored-text-scan"}
+                  or kube_cronjob_created{cronjob="control-plane-job-stored-text-scan"}) > 5 * 3600
+                  or absent(kube_cronjob_created{cronjob="control-plane-job-stored-text-scan"})
+              for: 10m
+              annotations:
+                summary: "The scan for stored attacks has not succeeded for more than 5 hours, or its CronJob is not reported"
 
 alertmanager:
   enabled: true
