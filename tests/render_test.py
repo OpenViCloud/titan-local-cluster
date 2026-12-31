@@ -854,7 +854,7 @@ def alert(name):
 
 
 class StoredTextAlerts(unittest.TestCase):
-    """The alerts of the job that looks for stored attacks (titan-ops architecture/background-jobs.md#stored-text-scan)."""
+    """The alerts of the job that looks for stored attacks (titan-ops architecture/background-jobs.md#background-jobs)."""
 
     def test_a_finding_is_one_alert_whichever_pods_report_it(self):
         # Every control plane pod exports the same findings. Without the aggregation a rolled pod changes the labels, which
@@ -976,7 +976,7 @@ class ScheduledJobs(unittest.TestCase):
 
     def test_the_stored_text_scan_is_missed_twice_before_its_alert_fires(self):
         # Every 2 hours, and the alert waits long enough that one failed or dropped pass is no alert
-        # (titan-ops architecture/background-jobs.md#stored-text-scan).
+        # (titan-ops architecture/background-jobs.md#background-jobs).
         for root in (BASE, GITOPS):
             schedule = self.cronjobs(root)["control-plane-job-stored-text-scan"]["spec"]["schedule"]
             minute, hour = schedule.split()[:2]

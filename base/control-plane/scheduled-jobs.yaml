@@ -462,7 +462,7 @@ spec:
                   memory: 64Mi
 ---
 # Every 2 hours: reads every text and JSON column of the database and records the rows whose text is shaped like an attack
-# (titan-ops architecture/background-jobs.md#stored-text-scan). It changes no customer's row; the alert StoredTextFinding
+# (titan-ops architecture/background-jobs.md#background-jobs). It changes no customer's row; the alert StoredTextFinding
 # (base/monitoring/vmalert-values.yaml) reports what it finds.
 apiVersion: batch/v1
 kind: CronJob
