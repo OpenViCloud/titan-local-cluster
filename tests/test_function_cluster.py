@@ -950,7 +950,7 @@ class RuntimesVerifyHarness(unittest.TestCase):
 echo "$*" >> {self.log}
 case "$*" in
   *"config view"*) echo https://127.0.0.1:6444 ;;
-  *"apply -f -"*) cat > {self.work}/apply-$(date +%s%N).yaml ;;
+  *"apply -f -"*) f=apply-$(date +%s%N).yaml; cat > {self.work}/.$f; mv {self.work}/.$f {self.work}/$f ;;  # whole once its name shows
   *"get svc kourier"*) echo 10.0.0.1 ;;
   *"create namespace"*) echo "apiVersion: v1" ;;
 esac
