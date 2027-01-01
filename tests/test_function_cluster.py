@@ -17,10 +17,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 
@@ -33,6 +35,7 @@ def setUpModule():
 REPO = pathlib.Path(__file__).resolve().parent.parent
 FUNCTION = REPO / "function"
 CLUSTER = FUNCTION / "manifests" / "cluster"
+REGISTRY_RUN = CLUSTER / "registry-run.sh"
 WORKER = FUNCTION / "manifests" / "worker"
 CRDS = FUNCTION / "manifests" / "crds"
 LOGS = FUNCTION / "manifests" / "logs"
@@ -140,10 +143,11 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(container["envFrom"], [{"secretRef": {"name": "function-worker-secrets"}}])
         self.assertEqual(spec["serviceAccountName"], "function-worker")
 
-    def test_the_function_worker_writes_only_the_templates_objects_and_a_revisions_min_scale_and_runs_pods_in_its_namespace_only(self):
+    def test_the_function_worker_has_full_rights_on_what_it_makes_for_a_function_and_runs_pods_in_its_namespace_only(self):
         roles = {o["metadata"]["name"]: o for o in self.worker if o["kind"] in ("ClusterRole", "Role")}
         cluster_wide = {(g, r): set(rule["verbs"]) for rule in roles["titan-function-worker"]["rules"]
                         for g in rule["apiGroups"] for r in rule["resources"]}
+        of_a_function = {"get", "list", "create", "patch", "delete", "deletecollection"}
         self.assertEqual(cluster_wide, {
             ("", "nodes"): {"list"},
             ("", "pods"): {"list"},
@@ -152,14 +156,14 @@ class RenderTest(unittest.TestCase):
             ("", "resourcequotas"): {"create", "patch"},
             ("", "limitranges"): {"create", "patch"},
             ("networking.k8s.io", "networkpolicies"): {"create", "patch"},
-            ("", "secrets"): {"create", "patch", "deletecollection"},
-            ("serving.knative.dev", "services"): {"get", "create", "patch", "delete"},
-            ("serving.knative.dev", "revisions"): {"get", "patch"},
-            ("serving.knative.dev", "domainmappings"): {"get", "create", "patch", "delete"},
-            ("networking.internal.knative.dev", "clusterdomainclaims"): {"get", "create", "patch", "delete"},
-            ("batch", "cronjobs"): {"get", "create", "patch", "delete"},
-            ("batch", "jobs"): {"list", "patch"},
-        }, "nothing listed but nodes, pods (to count instances) and Jobs, nothing watched, no Secret read, no pod written outside the worker's namespace; a Revision is patched only for a min-scale: by a suspension or a resume, or by a deploy for a suspended tenant")
+            ("", "secrets"): of_a_function,
+            ("serving.knative.dev", "services"): of_a_function,
+            ("serving.knative.dev", "revisions"): of_a_function,
+            ("serving.knative.dev", "domainmappings"): of_a_function,
+            ("networking.internal.knative.dev", "clusterdomainclaims"): of_a_function,
+            ("batch", "cronjobs"): of_a_function,
+            ("batch", "jobs"): of_a_function,
+        }, "every kind made for a function can be listed and deleted, so nothing of a deleted one stays; no namespace is deleted, nothing watched, no pod written outside the worker's namespace")
         pulls = roles["function-worker-pulls"]
         self.assertEqual(pulls["metadata"]["namespace"], "titan-function-system")
         self.assertEqual(pulls["rules"][0]["resources"], ["pods"])
@@ -271,6 +275,16 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(env["REGISTRY_HTTP_ADDR"], "127.0.0.1:5100")
         self.assertEqual(env["REGISTRY_STORAGE_DELETE_ENABLED"], "true", "the control plane deletes the image of a version it drops")
 
+    def test_the_registry_frees_its_room_every_night_before_it_serves(self):
+        spec = [o for o in self.cluster if o["kind"] == "Deployment" and o["metadata"]["name"] == "registry"][0]["spec"]["template"]["spec"]
+        container = spec["containers"][0]
+        self.assertEqual(container["command"], ["/bin/sh", "/etc/registry-run/registry-run.sh"])
+        self.assertEqual({e["name"]: e.get("value") for e in container["env"]}["GC_AT"], "68400")
+        self.assertEqual(container["readinessProbe"]["httpGet"], {"host": "127.0.0.1", "port": 5100, "path": "/v2/"})
+        name = [v for v in spec["volumes"] if v["name"] == "run"][0]["configMap"]["name"]
+        script = [o for o in self.cluster if o["kind"] == "ConfigMap" and o["metadata"]["name"] == name]
+        self.assertEqual(script[0]["data"]["registry-run.sh"], REGISTRY_RUN.read_text())
+
     def test_function_urls_carry_no_namespace(self):
         network = [o for o in self.cluster if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "config-network"][0]
         self.assertEqual(network["data"]["domain-template"], "{{.Name}}.{{.Domain}}")
@@ -285,6 +299,79 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(env["SERVICE_CIDRS"], "10.43.0.0/16,fd43:43::/112")
         self.assertIn("--service-cidr=10.43.0.0/16,fd43:43::/112", installed)
         self.assertTrue(env["NODE_CIDRS"].startswith("192.168.0.0/24,"))
+
+
+class RegistryRunTest(unittest.TestCase):
+    """registry-run.sh with a stand-in `registry` that writes what it was asked into a file."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.calls = self.dir / "calls"
+        self.calls.write_text("")
+        self.fn = self.dir / "data/docker/registry/v2/repositories/fn"
+        self.fake("serve) exec sleep 60;;")
+
+    def fake(self, serve, collect='garbage-collect) echo "3 blobs marked, 2 blobs and 0 manifests eligible for deletion";;'):
+        binary = self.dir / "registry"
+        binary.write_text(f'#!/bin/sh\necho "$1" >> {self.calls}\ncase "$1" in\n{collect}\n{serve}\nesac\n')
+        binary.chmod(0o755)
+
+    def repository(self, tenant, function, has_manifest):
+        digest = self.fn / tenant / function / "_manifests/revisions/sha256/abc"
+        digest.mkdir(parents=True)
+        if has_manifest:
+            (digest / "link").write_text("sha256:abc")
+        return self.fn / tenant / function
+
+    def start(self, in_seconds):
+        env = {"PATH": f"{self.dir}:/usr/bin:/bin", "RUN_ROOT": str(self.dir / "data"),
+               "GC_AT": str((int(time.time()) + in_seconds) % 86400)}
+        process = subprocess.Popen(["sh", str(REGISTRY_RUN)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        return process
+
+    def wait_for_calls(self, count):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            calls = self.calls.read_text().split()
+            if len(calls) >= count:
+                return calls
+            time.sleep(0.05)
+        self.fail(f"calls after 10 s: {self.calls.read_text().split()}")
+
+    def test_an_empty_repository_goes_and_one_with_a_manifest_stays(self):
+        empty, alone, kept = self.repository("t1", "f1", False), self.repository("t2", "f2", False), self.repository("t1", "f3", True)
+        process = self.start(in_seconds=3600)
+        self.assertEqual(self.wait_for_calls(2), ["garbage-collect", "serve"])
+        process.terminate()
+        output, _ = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertTrue((kept / "_manifests/revisions/sha256/abc/link").exists())
+        self.assertFalse(empty.exists())
+        self.assertFalse(alone.parent.exists(), "a tenant with no repository left goes too")
+        self.assertIn("2 empty function repositories removed", output)
+        self.assertIn("3 blobs marked", output)
+
+    def test_at_the_hour_it_stops_serving_collects_and_serves_again(self):
+        process = self.start(in_seconds=2)
+        self.assertEqual(self.wait_for_calls(4), ["garbage-collect", "serve", "garbage-collect", "serve"])
+        self.assertIsNone(process.poll())
+
+    def test_a_registry_that_ends_by_itself_ends_the_container(self):
+        self.fake("serve) exit 0;;")
+        process = self.start(in_seconds=3600)
+        output, _ = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 1, output)
+
+    def test_a_failed_collection_is_said_and_it_serves_all_the_same(self):
+        self.fake("serve) exec sleep 60;;", "garbage-collect) echo broken; exit 1;;")
+        process = self.start(in_seconds=3600)
+        self.assertEqual(self.wait_for_calls(2), ["garbage-collect", "serve"])
+        process.terminate()
+        output, _ = process.communicate(timeout=10)
+        self.assertIn("garbage-collect failed: broken", output)
 
 
 class PinsTest(unittest.TestCase):
@@ -863,7 +950,7 @@ class RuntimesVerifyHarness(unittest.TestCase):
 echo "$*" >> {self.log}
 case "$*" in
   *"config view"*) echo https://127.0.0.1:6444 ;;
-  *"apply -f -"*) cat > {self.work}/apply-$(date +%s%N).yaml ;;
+  *"apply -f -"*) f=apply-$(date +%s%N).yaml; cat > {self.work}/.$f; mv {self.work}/.$f {self.work}/$f ;;  # whole once its name shows
   *"get svc kourier"*) echo 10.0.0.1 ;;
   *"create namespace"*) echo "apiVersion: v1" ;;
 esac

@@ -8,6 +8,12 @@ resources:
   - runtimeclass.yaml
   - registry.yaml
 
+# The name carries a hash of the script: a changed script is a new pod.
+configMapGenerator:
+  - name: registry-run
+    namespace: registry
+    files: [registry-run.sh]
+
 # net-kourier 1.24.0 names docker.io/envoyproxy/envoy:v1.37-latest, a tag that moves.
 images:
   - name: docker.io/envoyproxy/envoy
