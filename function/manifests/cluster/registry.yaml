@@ -4,7 +4,7 @@
 # host.lima.internal:5100 through their user network, where the dev control plane (titan-k3s) pushes function images;
 # titan-incus reaches the host at that address too (not measured on this port). No authentication: any of them could
 # push, a risk accepted on dev (titan-ops status/known-state.md#function-registry-dev); the control plane deletes the
-# image of a version it no longer keeps.
+# image of a version it no longer keeps, and registry-run.sh frees its room every night.
 apiVersion: v1
 kind: Namespace
 metadata: {name: registry}
@@ -23,13 +23,23 @@ spec:
       containers:
         - name: registry
           image: docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          command: [/bin/sh, /etc/registry-run/registry-run.sh]
           env:
             - {name: REGISTRY_HTTP_ADDR, value: "127.0.0.1:5100"}
             - {name: REGISTRY_STORAGE_DELETE_ENABLED, value: "true"}
+            # The nightly stop lets a request in flight end, for this long.
+            - {name: REGISTRY_HTTP_DRAINTIMEOUT, value: 10s}
+            - {name: GC_AT, value: "68400"}   # 19:00 UTC, 02:00 in Vietnam
+          # Not ready while it frees the room, so up.sh waits for a registry that answers.
+          readinessProbe: {httpGet: {host: 127.0.0.1, port: 5100, path: /v2/}, periodSeconds: 5}
           resources:
             requests: {cpu: 20m, memory: 32Mi}
             limits: {memory: 256Mi}
-          volumeMounts: [{name: data, mountPath: /var/lib/registry}]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/registry}
+            - {name: run, mountPath: /etc/registry-run, readOnly: true}
       volumes:
+        - name: run
+          configMap: {name: registry-run}
         - name: data
           hostPath: {path: /var/lib/fn-cluster/registry, type: DirectoryOrCreate}
