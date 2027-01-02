@@ -105,6 +105,12 @@ class RenderTest(unittest.TestCase):
         features = [o for o in self.cluster if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "config-features"]
         self.assertEqual(features[0]["data"]["kubernetes.podspec-runtimeclassname"], "enabled")
 
+    def test_knative_gives_a_revision_two_minutes_to_start(self):
+        deployment = [o for o in self.cluster if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "config-deployment"]
+        self.assertEqual(len(deployment), 1)
+        self.assertEqual(deployment[0]["data"]["progress-deadline"], "120s")
+        self.assertIn("queue-sidecar-image", deployment[0]["data"], "the patch replaced what the release sets")
+
     def test_kourier_stays_inside_the_host(self):
         svc = [o for o in self.cluster if o["kind"] == "Service" and o["metadata"]["name"] == "kourier"]
         self.assertEqual(svc[0]["spec"]["type"], "ClusterIP", "Kourier has no address outside the cluster: a function is reached through the host")

@@ -1,0 +1,8 @@
+# How long Knative waits for a revision to start before it calls it failed; Knative's own default is 600 s. Until then a
+# deploy holds one of the function worker's command slots and every other function command of its tenant (titan-ops
+# features/ovc-function/design.md#function-lifecycle).
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: config-deployment, namespace: knative-serving}
+data:
+  progress-deadline: "120s"
