@@ -20,6 +20,7 @@ images:
     digest: sha256:7765ad61185fca9c9a770c9e2cad640d085d708ae9c22f3741345e88331472a4   # the index of v1.37-latest on 2026-11-27
 
 patches:
+  - path: config-deployment.yaml
   - path: config-network.yaml
   - path: config-domain.yaml
   - path: config-features.yaml
